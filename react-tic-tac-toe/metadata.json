@@ -1,0 +1,5 @@
+{
+  "name": "React Tic-Tac-Toe",
+  "description": "A classic Tic-Tac-Toe game built with React and TypeScript, styled with Tailwind CSS. Enjoy a clean, modern interface as you challenge a friend to a match.",
+  "requestFramePermissions": []
+}
