@@ -4,6 +4,19 @@
 
 This project is a classic Tic-Tac-Toe game built with a modern web technology stack. The primary objective is to create a clean, responsive, and user-friendly web application where two players can compete against each other. The application serves as a demonstration of best practices in frontend development, including component-based architecture, state management, and clear, maintainable code using React, TypeScript, and Tailwind CSS.
 
+### Key Features Implemented
+
+✅ **Interactive Game Board**: A responsive 3x3 grid that adapts to different screen sizes  
+✅ **Two-Player Mode**: Support for 'X' and 'O' players taking turns  
+✅ **Win Detection**: Automatic detection of winning combinations (horizontal, vertical, diagonal)  
+✅ **Draw Detection**: Identifies when the game ends in a draw  
+✅ **Visual Feedback**: Winning squares are highlighted with a distinct background color  
+✅ **Game Status Display**: Real-time status updates showing current player, winner, or draw  
+✅ **Reset Functionality**: "Play Again" button to restart the game  
+✅ **Responsive Design**: Optimized for desktop, tablet, and mobile devices  
+✅ **Accessibility**: ARIA labels and live regions for screen reader support  
+✅ **Modern UI**: Clean, gradient-based design with smooth animations
+
 ---
 
 ## 2. Requirements
@@ -89,13 +102,115 @@ Because of this setup, there are **no** `package.json`, `node_modules`, or other
 
 ## 6. How to Run the Program
 
-1.  **Prerequisites:** You need a modern web browser (e.g., Chrome, Firefox, Safari, Edge) and an internet connection.
-2.  **Setup:** Ensure all project files (`index.html`, `index.tsx`, `App.tsx`, etc.) are in the same directory structure as provided.
-3.  **Running:** Simply open the **`index.html`** file in your web browser. The application will load and be ready to play.
+### Method 1: Using Vite Dev Server (Recommended)
+
+1.  **Prerequisites:** 
+    - Node.js (v18 or higher)
+    - npm or yarn package manager
+    - Modern web browser (Chrome, Firefox, Safari, Edge)
+
+2.  **Setup:**
+    ```bash
+    # Navigate to the project directory
+    cd react-tic-tac-toe
+    
+    # Install dependencies
+    npm install
+    ```
+
+3.  **Running the Development Server:**
+    ```bash
+    npm run dev
+    ```
+    The application will open at `http://localhost:5173`
+
+4.  **Building for Production:**
+    ```bash
+    npm run build
+    npm run preview
+    ```
+
+### Method 2: Direct Browser Access (Simple)
+
+1.  **Prerequisites:** Modern web browser and internet connection
+2.  **Setup:** Ensure all project files are in the correct directory structure
+3.  **Running:** Open `index.html` directly in your web browser
 
 ---
 
-## 7. Technical Stack & File Structure
+## 7. Sample Outputs & Game Flow
+
+### Game State Examples
+
+**Initial State:**
+```
+Status: "Next player: X"
+Board: All squares empty
+```
+
+**Mid-Game:**
+```
+Status: "Next player: O"
+Board:
+  X | O | X
+ -----------
+  O | X |  
+ -----------
+    |   |  
+```
+
+**Winning State:**
+```
+Status: "Winner: X!"
+Board:
+  X | O | O
+ -----------
+  O | X |  
+ -----------
+    |   | X
+
+Winning line (diagonal) is highlighted in yellow
+```
+
+**Draw State:**
+```
+Status: "It's a Draw!"
+Board:
+  X | O | X
+ -----------
+  X | X | O
+ -----------
+  O | X | O
+```
+
+### User Interactions
+
+1. **Click Empty Square**: Places current player's mark (X or O)
+2. **Click Filled Square**: No action (square is locked)
+3. **Click "Play Again"**: Resets board to initial state
+4. **Hover Over Square**: Visual scale-up animation
+
+### Screenshots
+
+*Note: To add actual screenshots, capture images of:*
+- Initial game state
+- Mid-game state
+- Winning state with highlighted squares
+- Draw state
+- Mobile responsive view
+
+*Place screenshot files in a `/screenshots` folder and reference them here:*
+
+```markdown
+![Initial State](./screenshots/initial-state.png)
+![Winner Detected](./screenshots/winner-state.png)
+![Draw State](./screenshots/draw-state.png)
+![Mobile View](./screenshots/mobile-view.png)
+```
+
+---
+
+## 8. Technical Stack & File Structure
 
 -   **React:** A JavaScript library for building user interfaces.
 -   **TypeScript:** A typed superset of JavaScript that compiles to plain JavaScript.
@@ -118,7 +233,7 @@ Because of this setup, there are **no** `package.json`, `node_modules`, or other
 
 ---
 
-## 8. Version Control
+## 9. Version Control
 
 The project is tracked using **Git**. The repository should be hosted on a platform like GitHub, GitLab, or Bitbucket to facilitate collaboration and version history tracking.
 
