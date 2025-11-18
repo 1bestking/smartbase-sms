@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "SmartBase Mobile",
+    "slug": "smartbase-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "platforms": ["ios", "android"],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.smartbase.mobile"
+    },
+    "android": {
+      "package": "com.smartbase.mobile"
+    }
+  }
+}

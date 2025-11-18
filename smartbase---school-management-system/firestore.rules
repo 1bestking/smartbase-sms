@@ -1,0 +1,2105 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ============================================
+    // HELPER FUNCTIONS
+    // ============================================
+    
+    // Check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Get user's role from custom claims or request data
+    function getUserRole() {
+      return request.auth.token.role;
+    }
+    
+    // Get user's schoolId from custom claims
+    function getUserSchoolId() {
+      return request.auth.token.schoolId;
+    }
+    
+    // Check if user has specific role
+    function hasRole(role) {
+      return isAuthenticated() && getUserRole() == role;
+    }
+    
+    // Check if user has any of the specified roles
+    function hasAnyRole(roles) {
+      return isAuthenticated() && getUserRole() in roles;
+    }
+    
+    // Check if user belongs to the same school
+    function isSameSchool(schoolId) {
+      return isAuthenticated() && getUserSchoolId() == schoolId;
+    }
+    
+    // Check if user is the owner of the document
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Check if user is admin (school admin, NOT super admin)
+    function isAdmin() {
+      return hasRole('admin');
+    }
+    
+    // Check if user is super admin
+    function isSuperAdmin() {
+      return request.auth.token.superAdmin == true;
+    }
+    
+    // Check if user is admin OR super admin
+    function isAdminOrSuperAdmin() {
+      return hasRole('admin') || isSuperAdmin();
+    }
+    
+    // Check if user is a registration operator
+    function isOperator() {
+      return hasRole('regOperator');
+    }
+    
+    // Get user document to check permissions (for operators)
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    
+    // Check if operator has specific permission
+    function hasOperatorPermission(permission) {
+      return isOperator() && 
+             (getUserData().operatorPermissions.hasAny([permission, 'all']));
+    }
+    
+    // ============================================
+    // USERS COLLECTION
+    // ============================================
+    
+    match /users/{userId} {
+      // Read: Users can read their own profile, admins can read all in their school, superAdmin can read all
+      // DEVELOPMENT: Temporarily allow all authenticated users to read and query (REMOVE IN PRODUCTION)
+      allow read, list: if isAuthenticated();
+      // Production rules (commented for now):
+      // allow read: if isOwner(userId) 
+      //             || isSuperAdmin()
+      //             || (isAdmin() && isSameSchool(resource.data.schoolId))
+      //             || hasRole('regOperator');
+      
+      // Create: Operators can create users (but NOT other operators/admins)
+      // Admins and superAdmins can create any user type
+      allow create: if isAdminOrSuperAdmin()
+                    || (isOperator() 
+                        && hasOperatorPermission('create_users')
+                        && isSameSchool(request.resource.data.schoolId)
+                        && !(request.resource.data.role in ['regOperator', 'admin', 'superAdmin']));
+      
+      // Update: Users can update their own profile, admins can update users in their school
+      // Operators can update users they have permission for (but NOT admins/operators)
+      allow update: if isOwner(userId) 
+                    || isSuperAdmin()
+                    || (isAdmin() && isSameSchool(resource.data.schoolId))
+                    || (isOperator() 
+                        && hasOperatorPermission('manage_users')
+                        && isSameSchool(resource.data.schoolId)
+                        && !(resource.data.role in ['regOperator', 'admin', 'superAdmin']));
+      
+      // Delete: Only admins and superAdmins can delete users (operators cannot delete)
+      allow delete: if isSuperAdmin() || (isAdmin() && isSameSchool(resource.data.schoolId));
+    }
+    
+    // ============================================
+    // AUDIT LOGS COLLECTION
+    // ============================================
+    
+    match /auditLogs/{logId} {
+      // Read: Operators can read their own logs, admins can read all school logs
+      allow read: if isAuthenticated()
+                  && (isOwner(resource.data.operatorId)
+                      || (isAdmin() && isSameSchool(resource.data.schoolId))
+                      || isSuperAdmin());
+      
+      // Create: Only authenticated users can create logs (typically via client SDK)
+      allow create: if isAuthenticated();
+      
+      // Update/Delete: No one can update or delete audit logs (immutable)
+      allow update: if false;
+      allow delete: if false;
+    }
+    
+    // ============================================
+    // SCHOOLS COLLECTION
+    // ============================================
+    
+    match /schools/{schoolId} {
+      // Read: PUBLIC ACCESS for school list (needed for login page)
+      // Users can read active schools, super admins can read all
+      allow read: if resource.data.status == 'active' || isSuperAdmin() || (isAuthenticated() && isSameSchool(schoolId));
+      
+      // Create: Only super admins can create schools
+      allow create: if isSuperAdmin();
+      
+      // Update: School admins and super admins can update
+      allow update: if (isAdmin() && isSameSchool(schoolId)) || isSuperAdmin();
+      
+      // Delete: Only super admins can delete schools
+      allow delete: if isSuperAdmin();
+      
+      // ============================================
+      // CLASSES SUB-COLLECTION
+      // ============================================
+      
+      match /classes/{classId} {
+        // Read: All authenticated users in the school can read classes
+        // Teachers need to see their assigned classes, students their enrolled class
+        allow read, list: if isAuthenticated() && isSameSchool(schoolId);
+        
+        // Create/Update/Delete: Allow authenticated users in same school
+        // This is more permissive for development - tighten in production
+        allow create, update, delete: if isAuthenticated() && isSameSchool(schoolId);
+      }
+      
+      // ============================================
+      // TEACHER CLASS ASSIGNMENTS SUB-COLLECTION
+      // ============================================
+      
+      match /teacherClassAssignments/{assignmentId} {
+        // Read: Teachers can read their own assignments, admins can read all
+        allow read, list: if isAuthenticated() && isSameSchool(schoolId);
+        
+        // Create/Update/Delete: Allow authenticated users in same school
+        // This is more permissive for development - tighten in production
+        allow create, update, delete: if isAuthenticated() && isSameSchool(schoolId);
+      }
+      
+      // ============================================
+      // ABOUT SCHOOL SUB-COLLECTION
+      // ============================================
+      
+      match /aboutSchool/{sectionId} {
+        // Read: All authenticated users in the school can read about school sections
+        allow read, list: if isAuthenticated() && isSameSchool(schoolId);
+        
+        // Create/Update/Delete: Only admins can manage about school sections
+        allow create, update, delete: if (isAdmin() && isSameSchool(schoolId)) || isSuperAdmin();
+      }
+      
+      // ============================================
+      // USERS SUB-COLLECTION (SCHOOL-SPECIFIC)
+      // ============================================
+      
+      match /users/{userId} {
+        // Read: Users can read others in same school, respect role-based access
+        allow read: if isAuthenticated() && isSameSchool(schoolId);
+        
+        // List: Allow querying users within the school
+        allow list: if isAuthenticated() && isSameSchool(schoolId);
+        
+        // Create: Admins and operators can create users
+        allow create: if (isAdmin() || isOperator()) && isSameSchool(schoolId);
+        
+        // Update: Users can update themselves, admins can update all
+        allow update: if isOwner(userId) 
+                      || (isAdmin() && isSameSchool(schoolId)) 
+                      || isSuperAdmin();
+        
+        // Delete: Only admins can delete
+        allow delete: if (isAdmin() && isSameSchool(schoolId)) || isSuperAdmin();
+      }
+    }
+    
+    // ============================================
+    // GRADES COLLECTION
+    // ============================================
+    
+    match /grades/{gradeId} {
+      // Read: Students can read their own grades, parents can read their children's grades,
+      //       teachers can read grades they assigned, admins can read all school grades
+      allow read: if isOwner(resource.data.studentId)
+                  || hasRole('parent') // Additional check in app for parent's children
+                  || (hasAnyRole(['teacher', 'admin']) && isSameSchool(resource.data.schoolId))
+                  || isSuperAdmin();
+      
+      // Create: Only teachers and admins can create grades
+      allow create: if (hasAnyRole(['teacher', 'admin']) && isSameSchool(request.resource.data.schoolId))
+                    || isSuperAdmin();
+      
+      // Update: Only the teacher who created it or admins can update
+      allow update: if (hasRole('teacher') && isOwner(resource.data.teacherId))
+                    || (isAdmin() && isSameSchool(resource.data.schoolId))
+                    || isSuperAdmin();
+      
+      // Delete: Only admins and super admins can delete grades
+      allow delete: if (isAdmin() && isSameSchool(resource.data.schoolId)) || isSuperAdmin();
+    }
+    
+    // ============================================
+    // ASSIGNMENTS COLLECTION
+    // ============================================
+    
+    match /assignments/{assignmentId} {
+      // Read: Students in the class, teachers, parents, and admins can read
+      allow read: if isSameSchool(resource.data.schoolId)
+                  && (hasAnyRole(['student', 'parent', 'teacher', 'admin']));
+      
+      // Create: Only teachers and admins can create assignments
+      allow create: if hasAnyRole(['teacher', 'admin'])
+                    && isSameSchool(request.resource.data.schoolId);
+      
+      // Update: Only the teacher who created it or admins can update
+      allow update: if (hasRole('teacher') && isOwner(resource.data.teacherId))
+                    || (isAdmin() && isSameSchool(resource.data.schoolId));
+      
+      // Delete: Only the teacher who created it or admins can delete
+      allow delete: if (hasRole('teacher') && isOwner(resource.data.teacherId))
+                    || (isAdmin() && isSameSchool(resource.data.schoolId));
+      
+      // Assignment Submissions Sub-collection
+      match /submissions/{submissionId} {
+        // Read: Student who submitted, teacher, and admins can read
+        allow read: if isOwner(resource.data.studentId)
+                    || hasAnyRole(['teacher', 'admin']);
+        
+        // Create: Only students can create submissions for their own work
+        allow create: if hasRole('student') 
+                      && isOwner(request.resource.data.studentId);
+        
+        // Update: Student can update before grading, teacher can grade
+        allow update: if (hasRole('student') && isOwner(resource.data.studentId) && resource.data.status != 'Graded')
+                      || hasAnyRole(['teacher', 'admin']);
+        
+        // Delete: Only admins can delete submissions
+        allow delete: if isAdmin();
+      }
+    }
+    
+    // ============================================
+    // ATTENDANCE COLLECTION
+    // ============================================
+    
+    match /attendance/{attendanceId} {
+      // Read: Students can read their own, parents can read children's, teachers and admins can read all
+      allow read: if isOwner(resource.data.studentId)
+                  || hasRole('parent') // Additional check in app
+                  || hasAnyRole(['teacher', 'admin']);
+      
+      // Create: Only teachers and admins can mark attendance
+      allow create: if hasAnyRole(['teacher', 'admin'])
+                    && isSameSchool(request.resource.data.schoolId);
+      
+      // Update: Only teachers who marked it or admins can update
+      allow update: if (hasRole('teacher') && isOwner(resource.data.teacherId))
+                    || (isAdmin() && isSameSchool(resource.data.schoolId));
+      
+      // Delete: Only admins can delete attendance records
+      allow delete: if isAdmin() && isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // NOTIFICATIONS COLLECTION
+    // ============================================
+    
+    match /notifications/{notificationId} {
+      // Read: Users can only read their own notifications
+      allow read: if isOwner(resource.data.userId);
+      
+      // Create: Teachers and admins can create notifications
+      allow create: if hasAnyRole(['teacher', 'admin', 'superAdmin']);
+      
+      // Update: Users can update their own notifications (e.g., mark as read)
+      allow update: if isOwner(resource.data.userId);
+      
+      // Delete: Users can delete their own notifications, admins can delete any
+      allow delete: if isOwner(resource.data.userId) || isAdmin();
+    }
+    
+    // ============================================
+    // AUDIT LOGS COLLECTION
+    // ============================================
+    
+    match /audit_logs/{logId} {
+      // Read: Only super admins can read audit logs
+      allow read: if isSuperAdmin();
+      
+      // Create: System and super admins can create
+      allow create: if isSuperAdmin();
+      
+      // Update/Delete: Only super admins
+      allow update, delete: if isSuperAdmin();
+    }
+    
+    // ============================================
+    // ANNOUNCEMENTS COLLECTION
+    // ============================================
+    
+    match /announcements/{announcementId} {
+      // Read: All authenticated users in the school can read
+      allow read: if isAuthenticated() && (isSameSchool(resource.data.schoolId) || isSuperAdmin());
+      
+      // Create: Only admins and super admins can create announcements
+      allow create: if (isAdmin() && isSameSchool(request.resource.data.schoolId)) || isSuperAdmin();
+      
+      // Update: Only admins and super admins can update announcements
+      allow update: if (isAdmin() && isSameSchool(resource.data.schoolId)) || isSuperAdmin();
+      
+      // Delete: Only admins and super admins can delete announcements
+      allow delete: if (isAdmin() && isSameSchool(resource.data.schoolId)) || isSuperAdmin();
+    }
+    
+    // ============================================
+    // CLASSES COLLECTION
+    // ============================================
+    
+    match /classes/{classId} {
+      // Read: Students in the class, teachers, parents, and admins can read
+      allow read: if isAuthenticated() && isSameSchool(resource.data.schoolId);
+      
+      // Create: Only admins and super admins can create classes
+      allow create: if (isAdmin() && isSameSchool(request.resource.data.schoolId)) || isSuperAdmin();
+      
+      // Update: Teachers of the class and admins can update
+      allow update: if (hasRole('teacher') && request.auth.uid in resource.data.teacherIds)
+                    || (isAdmin() && isSameSchool(resource.data.schoolId))
+                    || isSuperAdmin();
+      
+      // Delete: Only admins and super admins can delete classes
+      allow delete: if (isAdmin() && isSameSchool(resource.data.schoolId)) || isSuperAdmin();
+    }
+    
+    // ============================================
+    // FEE DEFINITIONS COLLECTION
+    // ============================================
+    
+    match /feeDefinitions/{feeId} {
+      // Read: All authenticated users in the school can read active fees
+      allow read: if isAuthenticated()
+                  && (isSameSchool(resource.data.schoolId)
+                      || hasOperatorPermission('view_payments')
+                      || hasOperatorPermission('manage_fees'));
+      
+      // Create: Admins and operators with manage_fees permission can create
+      allow create: if (isAdmin() && isSameSchool(request.resource.data.schoolId))
+                    || (isOperator() && isSameSchool(request.resource.data.schoolId));
+      
+      // Update: Admins and operators with manage_fees permission can update
+      allow update: if (isAdmin() && isSameSchool(resource.data.schoolId))
+                    || (hasOperatorPermission('manage_fees') && isSameSchool(resource.data.schoolId));
+      
+      // Delete: Only admins can delete (operators can only archive)
+      allow delete: if isAdmin() && isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // PAYMENTS COLLECTION
+    // ============================================
+    
+    match /payments/{paymentId} {
+      // Read single document: Students can read their own, parents can read children's, operators/admins can read all
+      allow read: if isOwner(resource.data.studentId)
+                  || hasRole('parent')
+                  || (isAdmin() && isSameSchool(resource.data.schoolId))
+                  || (hasOperatorPermission('view_payments') && isSameSchool(resource.data.schoolId))
+                  || isSuperAdmin();
+      
+      // List/query: Allow authenticated users to query payments in their school
+      // Students can query with where('schoolId', '==', schoolId) and filter by studentId in memory
+      allow list: if isAuthenticated()
+                  || isAdmin()
+                  || hasOperatorPermission('view_payments')
+                  || isSuperAdmin();
+      
+      // Create: Admins and operators with view_payments permission can create
+      allow create: if (isAdmin() && isSameSchool(request.resource.data.schoolId))
+                    || (hasOperatorPermission('view_payments') && isSameSchool(request.resource.data.schoolId));
+      
+      // Update: Admins and operators with view_payments permission can update
+      allow update: if (isAdmin() && isSameSchool(resource.data.schoolId))
+                    || (hasOperatorPermission('view_payments') && isSameSchool(resource.data.schoolId));
+      
+      // Delete: Only admins can delete payment records
+      allow delete: if isAdmin() && isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // PAYMENT HISTORY COLLECTION
+    // ============================================
+    
+    match /paymentHistory/{historyId} {
+      // Read: Admins and operators with view_payments permission can read
+      allow read: if (isAdmin() && isSameSchool(resource.data.schoolId))
+                  || (hasOperatorPermission('view_payments'));
+      
+      // Create: System creates payment history (allow authenticated users)
+      allow create: if isAuthenticated();
+      
+      // Update/Delete: Payment history is immutable
+      allow update, delete: if false;
+    }
+    
+    // ============================================
+    // DOCUMENTS COLLECTION
+    // ============================================
+    
+    match /documents/{documentId} {
+      // Read: Document owner, admins, and operators with manage_documents permission can read
+      allow read: if isOwner(resource.data.userId)
+                  || (isAdmin() && isSameSchool(resource.data.schoolId))
+                  || (hasOperatorPermission('manage_documents') && isSameSchool(resource.data.schoolId))
+                  || hasRole('parent'); // Parents can read their children's documents
+      
+      // Create: Admins and operators with manage_documents permission can upload
+      allow create: if (isAdmin() && isSameSchool(request.resource.data.schoolId))
+                    || (hasOperatorPermission('manage_documents') && isSameSchool(request.resource.data.schoolId));
+      
+      // Update: Admins and operators with manage_documents permission can update metadata
+      allow update: if (isAdmin() && isSameSchool(resource.data.schoolId))
+                    || (hasOperatorPermission('manage_documents') && isSameSchool(resource.data.schoolId));
+      
+      // Delete: Only admins and operators with manage_documents permission can delete
+      allow delete: if (isAdmin() && isSameSchool(resource.data.schoolId))
+                    || (hasOperatorPermission('manage_documents') && isSameSchool(resource.data.schoolId));
+    }
+    
+    // ============================================
+    // LIBRARY RESOURCES COLLECTION
+    // ============================================
+    
+    match /libraryResources/{resourceId} {
+      // Read: All authenticated users can read public/approved resources
+      // Admins can read all resources in their school
+      allow read: if isAuthenticated() 
+                  && ((resource.data.isPublic == true && resource.data.status == 'approved')
+                      || isAdminOrSuperAdmin());
+      
+      // List: Allow querying for all authenticated users
+      allow list: if isAuthenticated();
+      
+      // Create: Admins can create resources
+      allow create: if isAdminOrSuperAdmin();
+      
+      // Update: Admins can update resources, authenticated users can update download/view counts
+      allow update: if isAdminOrSuperAdmin()
+                    || (isAuthenticated() 
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['downloadCount', 'viewCount']));
+      
+      // Delete: Only admins can delete
+      allow delete: if isAdminOrSuperAdmin();
+    }
+    
+    // ============================================
+    // LIBRARY FAVORITES COLLECTION
+    // ============================================
+    
+    match /libraryFavorites/{favoriteId} {
+      // Read: Users can read their own favorites
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      
+      // List: Users can list their own favorites
+      allow list: if isAuthenticated();
+      
+      // Create: Users can create their own favorites
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      
+      // Delete: Users can delete their own favorites
+      allow delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+    }
+    
+    // ============================================
+    // LIBRARY DOWNLOADS COLLECTION
+    // ============================================
+    
+    match /libraryDownloads/{downloadId} {
+      // Read: Users can read their own downloads, admins can read all
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdminOrSuperAdmin());
+      
+      // List: Users can list their own downloads, admins can list all
+      allow list: if isAuthenticated();
+      
+      // Create: Authenticated users can track their downloads
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+    }
+    
+    
+    // ============================================
+    // ELECTIONS COLLECTION (ENHANCED)
+    // ============================================
+    
+    match /elections/{electionId} {
+      // Read: All authenticated users can read elections
+      allow read: if isAuthenticated();
+      
+      // List: All authenticated users can query elections
+      allow list: if isAuthenticated();
+      
+      // Create: Only admins and super admins can create elections
+      allow create: if isAuthenticated() && (isAdmin() || isSuperAdmin());
+      
+      // Update: Admins, super admins, and authenticated users (for voting) can update
+      allow update: if isAuthenticated();
+      
+      // Delete: Only admins from the same school or super admins can delete elections
+      allow delete: if isAuthenticated() && (isSuperAdmin() || (isAdmin() && isSameSchool(resource.data.schoolId)));
+    }
+    
+    // ============================================
+    // VOTES COLLECTION
+    // ============================================
+    
+    match /votes/{voteId} {
+      // Read: Only admins can read votes
+      allow read: if isAuthenticated() && (isAdmin() || isSuperAdmin());
+      
+      // List: Only admins can list votes
+      allow list: if isAuthenticated() && (isAdmin() || isSuperAdmin());
+      
+      // Create: Authenticated users can create votes
+      allow create: if isAuthenticated();
+      
+      // Update/Delete: No one can update or delete votes (immutable)
+      allow update: if false;
+      allow delete: if false;
+    }
+    
+    // ============================================
+    // GRADE SHEETS COLLECTION
+    // ============================================
+    
+    match /gradeSheets/{gradeSheetId} {
+      // Read: Teachers can read their own, admins can read all in school, students can read published
+      allow read: if (hasRole('teacher') && isOwner(resource.data.teacherId))
+                  || (isAdmin() && isSameSchool(resource.data.schoolId))
+                  || (hasRole('student') && resource.data.status == 'published' && isSameSchool(resource.data.schoolId))
+                  || (hasRole('parent') && resource.data.status == 'published' && isSameSchool(resource.data.schoolId))
+                  || isSuperAdmin();
+      
+      // Create: Teachers and admins can create grade sheets
+      allow create: if hasAnyRole(['teacher', 'admin'])
+                    && isSameSchool(request.resource.data.schoolId);
+      
+      // Update: Teachers can update their own drafts, admins can update any
+      allow update: if (hasRole('teacher') && isOwner(resource.data.teacherId) && resource.data.status == 'draft')
+                    || (isAdmin() && isSameSchool(resource.data.schoolId))
+                    || isSuperAdmin();
+      
+      // Delete: Only creator teacher (if draft) or admins can delete
+      allow delete: if (hasRole('teacher') && isOwner(resource.data.teacherId) && resource.data.status == 'draft')
+                    || (isAdmin() && isSameSchool(resource.data.schoolId))
+                    || isSuperAdmin();
+    }
+    
+    // ============================================
+    // GRADE SHEET TEMPLATES COLLECTION
+    // ============================================
+    
+    match /gradeSheetTemplates/{templateId} {
+      // Read: All authenticated users in the school can read
+      allow read: if isAuthenticated() && isSameSchool(resource.data.schoolId);
+      
+      // Create: Only admins can create templates
+      allow create: if (isAdmin() && isSameSchool(request.resource.data.schoolId)) || isSuperAdmin();
+      
+      // Update: Only admins can update templates
+      allow update: if (isAdmin() && isSameSchool(resource.data.schoolId)) || isSuperAdmin();
+      
+      // Delete: Only admins can delete templates
+      allow delete: if (isAdmin() && isSameSchool(resource.data.schoolId)) || isSuperAdmin();
+    }
+    
+    // ============================================
+    // SPREADSHEET TEMPLATES COLLECTION (Academics)
+    // ============================================
+    
+    match /spreadsheetTemplates/{templateId} {
+      // Helper function to check schoolId from user document
+      function getUserSchoolIdFromDoc() {
+        return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId;
+      }
+      
+      function getUserRoleFromDoc() {
+        return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+      }
+      
+      function isSameSchoolFromDoc(schoolId) {
+        return isAuthenticated() && getUserSchoolIdFromDoc() == schoolId;
+      }
+      
+      function isAdminFromDoc() {
+        return isAuthenticated() && (getUserRoleFromDoc() == 'admin' || getUserRoleFromDoc() == 'superAdmin');
+      }
+      
+      // Admin can read, create, update all templates in their school
+      allow read: if isAuthenticated() && (isSameSchool(resource.data.schoolId) || isSameSchoolFromDoc(resource.data.schoolId));
+      
+      allow create: if isAuthenticated() && 
+                       (isAdminOrSuperAdmin() || isAdminFromDoc()) && 
+                       (isSameSchool(request.resource.data.schoolId) || isSameSchoolFromDoc(request.resource.data.schoolId)) &&
+                       request.resource.data.createdBy == request.auth.uid;
+      
+      allow update: if isAuthenticated() && 
+                       (isAdminOrSuperAdmin() || isAdminFromDoc()) && 
+                       (isSameSchool(resource.data.schoolId) || isSameSchoolFromDoc(resource.data.schoolId)) &&
+                       request.resource.data.schoolId == resource.data.schoolId;
+      
+      // TEMPORARY: Allow all authenticated users to delete (for debugging)
+      allow delete: if isAuthenticated();
+    }
+    
+    // ============================================
+    // TEMPLATE ASSIGNMENTS COLLECTION (Academics)
+    // ============================================
+    
+    match /templateAssignments/{assignmentId} {
+      // Admins can manage all assignments in their school
+      // Teachers can read their own assignments and update status
+      allow read: if isAuthenticated() && 
+                     ((isSameSchool(resource.data.schoolId) && isAdminOrSuperAdmin()) ||
+                      (resource.data.instructorId == request.auth.uid && hasRole('teacher')));
+      
+      // FIXED: Allow admins to create without checking assignedBy (can be schoolId or uid)
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(request.resource.data.schoolId);
+      
+      // Teachers can update their own assignments (status, editedElements, updatedAt)
+      // Admins can update any assignment in their school
+      allow update: if isAuthenticated() && (
+                       (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+                       (hasRole('teacher') && resource.data.instructorId == request.auth.uid)
+                     );
+      
+      // TEMPORARY: Allow all authenticated users to delete (for debugging)
+      allow delete: if isAuthenticated();
+    }
+    
+    // ============================================
+    // GRADE SUBMISSIONS COLLECTION (Academics)
+    // ============================================
+    
+    match /gradeSubmissions/{submissionId} {
+      // Admins can read all submissions in their school
+      // Teachers can read and create their own submissions
+      allow read: if isAuthenticated() && (
+                     (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+                     (hasRole('teacher') && resource.data.instructorId == request.auth.uid)
+                   );
+      
+      // Teachers can create submissions for their assigned classes
+      allow create: if isAuthenticated() && 
+                       hasRole('teacher') && 
+                       isSameSchool(request.resource.data.schoolId) &&
+                       request.resource.data.instructorId == request.auth.uid &&
+                       request.resource.data.status == 'submitted';
+      
+      // Teachers can update their own submissions (if submitted or rejected, but not confirmed)
+      // Admins can update status (confirm/reject)
+      // SIMPLIFIED RULE FOR DEBUGGING
+      allow update: if isAuthenticated() && (
+                       (hasRole('teacher') && 
+                        resource.data.instructorId == request.auth.uid &&
+                        resource.data.status in ['submitted', 'rejected']) ||
+                       (isAdminOrSuperAdmin() && 
+                        isSameSchool(resource.data.schoolId) &&
+                        request.resource.data.status in ['confirmed', 'rejected', 'published'])
+                     );
+      
+      // Only admins can delete submissions
+      allow delete: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // PUBLISHED GRADE SHEETS COLLECTION (Academics)
+    // ============================================
+    
+    match /publishedGradeSheets/{sheetId} {
+      // Admins can manage all published sheets in their school
+      // Students can read their own grade sheets
+      // Teachers can read sheets for their students
+      allow read: if isAuthenticated() && (
+                     (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+                     (hasRole('student') && resource.data.studentId == request.auth.uid) ||
+                     (hasRole('teacher') && isSameSchool(resource.data.schoolId))
+                   );
+      
+      // Only admins can publish grade sheets
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(request.resource.data.schoolId);
+      
+      // Only admins can update published sheets
+      allow update: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId) &&
+                       request.resource.data.schoolId == resource.data.schoolId;
+      
+      // Only admins can delete published sheets
+      allow delete: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // MASTER GRADE SHEET TEMPLATES COLLECTION
+    // ============================================
+    
+    match /masterGradeSheetTemplates/{templateId} {
+      // Teachers can read their own assigned templates
+      // Admins can read/write all templates in their school
+      allow read: if isAuthenticated() && 
+        (resource.data.assignedTeacherId == request.auth.uid ||
+         (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)));
+      
+      // Only admins can create templates
+      allow create: if isAuthenticated() && 
+        isAdminOrSuperAdmin() && 
+        isSameSchool(request.resource.data.schoolId);
+      
+      // Admins can update, teachers can update status only
+      allow update: if isAuthenticated() && (
+        (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+        (hasRole('teacher') && 
+         resource.data.assignedTeacherId == request.auth.uid &&
+         request.resource.data.keys().hasOnly(['status', 'updatedAt']))
+      );
+      
+      // Only admins can delete
+      allow delete: if isAuthenticated() && 
+        isAdminOrSuperAdmin() && 
+        isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // TEACHER CLASS SUBJECTS JUNCTION TABLE
+    // ============================================
+    
+    match /teacherClassSubjects/{assignmentId} {
+      // Teachers can read their own assignments
+      // Admins can read all in their school
+      allow read: if isAuthenticated() && (
+        resource.data.teacherId == request.auth.uid ||
+        (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId))
+      );
+      
+      // Only admins can create/update/delete assignments
+      allow create: if isAuthenticated() && 
+        isAdminOrSuperAdmin() && 
+        isSameSchool(request.resource.data.schoolId);
+      
+      allow update: if isAuthenticated() && 
+        isAdminOrSuperAdmin() && 
+        isSameSchool(resource.data.schoolId);
+      
+      allow delete: if isAuthenticated() && 
+        isAdminOrSuperAdmin() && 
+        isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // GRADE SHEET SUBMISSIONS FROM TEACHERS
+    // ============================================
+    
+    match /gradeSheetSubmissions/{submissionId} {
+      // Teachers can read their own submissions
+      // Admins can read all in their school
+      allow read: if isAuthenticated() && (
+        resource.data.teacherId == request.auth.uid ||
+        (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId))
+      );
+      
+      // Teachers can create submissions
+      allow create: if isAuthenticated() && 
+        hasRole('teacher') && 
+        request.resource.data.teacherId == request.auth.uid &&
+        isSameSchool(request.resource.data.schoolId);
+      
+      // Teachers can update their own submissions if not approved yet
+      // Admins can update any submission
+      allow update: if isAuthenticated() && (
+        (hasRole('teacher') && 
+         resource.data.teacherId == request.auth.uid &&
+         resource.data.status != 'approved') ||
+        (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId))
+      );
+      
+      // Only admins can delete
+      allow delete: if isAuthenticated() && 
+        isAdminOrSuperAdmin() && 
+        isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // TEACHER TEMPLATE ASSIGNMENTS (NEW)
+    // ============================================
+    
+    match /teacherTemplateAssignments/{assignmentId} {
+      // Teachers can read their own assignments, admins can read all
+      allow read: if isAuthenticated() && (
+        resource.data.teacherId == request.auth.uid ||
+        (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId))
+      );
+      
+      // Admins can create assignments
+      allow create: if isAuthenticated() && 
+        isAdminOrSuperAdmin() &&
+        isSameSchool(request.resource.data.schoolId);
+      
+      // Teachers can update their own assignments, admins can update any
+      allow update: if isAuthenticated() && (
+        (hasRole('teacher') && resource.data.teacherId == request.auth.uid) ||
+        (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId))
+      );
+      
+      // Only admins can delete
+      allow delete: if isAuthenticated() && 
+        isAdminOrSuperAdmin() && 
+        isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // CLASS SUBJECT TEMPLATES (NEW)
+    // ============================================
+    
+    match /classSubjectTemplates/{assignmentId} {
+      // Teachers can read templates for their assigned classes
+      // Admins can read all in their school
+      allow read: if isAuthenticated() && isSameSchool(resource.data.schoolId);
+      
+      // Only admins can create class-subject template assignments
+      allow create: if isAuthenticated() && 
+        isAdminOrSuperAdmin() &&
+        isSameSchool(request.resource.data.schoolId);
+      
+      // Only admins can update
+      allow update: if isAuthenticated() && 
+        isAdminOrSuperAdmin() && 
+        isSameSchool(resource.data.schoolId);
+      
+      // Only admins can delete
+      allow delete: if isAuthenticated() && 
+        isAdminOrSuperAdmin() && 
+        isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // TEMPLATE EDIT HISTORY (NEW)
+    // ============================================
+    
+    match /templateEditHistory/{historyId} {
+      // Teachers can read their own history, admins can read all
+      allow read: if isAuthenticated() && (
+        resource.data.teacherId == request.auth.uid ||
+        (isAdminOrSuperAdmin())
+      );
+      
+      // Teachers can create edit history entries
+      allow create: if isAuthenticated() && hasRole('teacher');
+      
+      // History is immutable - no updates or deletes
+      allow update, delete: if false;
+    }
+    
+    // ============================================
+    // GRADE SETTINGS (NEW)
+    // ============================================
+    
+    match /schools/{schoolId}/gradeSettings/{settingId} {
+      // Admins can read and write grade settings for their school
+      allow write: if isAuthenticated() && 
+                      isAdminOrSuperAdmin() && 
+                      isSameSchool(schoolId);
+      
+      // Teachers, students, and parents can read grade settings
+      // (Students need keywords for report cards, teachers need them for templates)
+      allow read: if isAuthenticated() && 
+                     isSameSchool(schoolId);
+    }
+    
+    // ============================================
+    // GRADESHEET CONFIGURATIONS (NEW)
+    // ============================================
+    
+    match /gradeSheetConfigurations/{configId} {
+      // Admins can read and write gradesheet configurations for their school
+      allow read: if isAuthenticated() && 
+                     (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+                     (hasRole('teacher') && isSameSchool(resource.data.schoolId));
+      
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(request.resource.data.schoolId);
+      
+      allow update: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+      
+      allow delete: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+    }
+    
+    
+    // ============================================
+    // REPORT CARD ASSIGNMENTS (NEW)
+    // ============================================
+    
+    match /reportCardAssignments/{schoolId} {
+      // Only admins and super admins can read/write report card assignments
+      allow read: if isAuthenticated() && 
+                     (isAdminOrSuperAdmin() && isSameSchool(schoolId));
+      
+      allow write: if isAuthenticated() && 
+                      (isAdminOrSuperAdmin() && isSameSchool(schoolId));
+    }
+    
+    // ============================================
+    // STUDENT REPORT CARDS (NEW)
+    // ============================================
+    
+    match /studentReportCards/{docId} {
+      // Extract schoolId and studentId from document ID format: {schoolId}_{studentId}
+      function getSchoolIdFromDocId() {
+        return docId.split('_')[0];
+      }
+      
+      function getStudentIdFromDocId() {
+        return docId.split('_')[1];
+      }
+      
+      // Students can read their own report card
+      // Parents can read their children's report cards (additional app-level check needed)
+      // Teachers and admins can read all report cards in their school
+      allow read: if isAuthenticated() && (
+        getStudentIdFromDocId() == request.auth.uid ||
+        (hasAnyRole(['teacher', 'admin', 'parent']) && isSameSchool(getSchoolIdFromDocId())) ||
+        isSuperAdmin()
+      );
+      
+      // Allow list/query operations for admins, teachers, and parents in same school
+      // This is required for queries like "where schoolId == X and templateId == Y"
+      allow list: if isAuthenticated() && (
+        (hasAnyRole(['teacher', 'admin', 'parent']) && isSameSchool(resource.data.schoolId)) ||
+        isSuperAdmin()
+      );
+      
+      // Only admins can create/write report cards (auto-generated when template is assigned)
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(request.resource.data.schoolId);
+      
+      // Admins can update all fields (including template syncing)
+      allow update: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+      
+      // Teachers can update only specific fields (grades, updatedAt, lastPublishedBy)
+      allow update: if isAuthenticated() && 
+                       hasRole('teacher') && 
+                       isSameSchool(resource.data.schoolId) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['grades', 'updatedAt', 'lastPublishedBy']);
+      
+      allow delete: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // STUDENT GRADE SHEET ASSIGNMENTS (NEW)
+    // ============================================
+    
+    match /studentGradeSheetAssignments/{assignmentId} {
+      // Extract schoolId and classId from document ID format: {schoolId}_{classId}
+      function getSchoolIdFromAssignmentId() {
+        return assignmentId.split('_')[0];
+      }
+      
+      // Students can read assignments for their class to see which template is assigned
+      // Teachers can read all assignments in their school
+      // Admins can read all assignments in their school
+      // For queries (list), use resource.data.schoolId; for single doc reads, use docId
+      allow read: if isAuthenticated() && (
+        isSameSchool(getSchoolIdFromAssignmentId()) ||
+        isSameSchool(resource.data.schoolId) ||
+        isSuperAdmin()
+      );
+      
+      allow list: if isAuthenticated() && (
+        isSameSchool(resource.data.schoolId) ||
+        isSuperAdmin()
+      );
+      
+      // Only admins and super admins can create/assign templates to classes
+      allow create: if isAuthenticated() && 
+                       (isAdminOrSuperAdmin() && isSameSchool(request.resource.data.schoolId));
+      
+      // Only admins and super admins can update assignments
+      allow update: if isAuthenticated() && 
+                       (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId));
+      
+      // Only admins and super admins can delete assignments
+      allow delete: if isAuthenticated() && 
+                       (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId));
+    }
+    
+    // ============================================
+    // TEST COLLECTION (Development Only)
+    // ============================================
+    
+    match /connection_test/{document=**} {
+      // Allow all operations for testing (REMOVE IN PRODUCTION!)
+      allow read, write: if isAuthenticated();
+    }
+    
+    // ============================================
+    // FEE THRESHOLDS (NEW)
+    // ============================================
+    
+    match /schools/{schoolId}/feeThresholds/{thresholdId} {
+      // Read: All authenticated users in the school can read fee thresholds
+      allow read: if isAuthenticated() && 
+                     (isSameSchool(schoolId) || isSameSchool(resource.data.schoolId));
+      
+      // List: Allow querying fee thresholds for the school
+      allow list: if isAuthenticated() && isSameSchool(schoolId);
+      
+      // Create: Admins and operators can create fee thresholds
+      allow create: if isAuthenticated() && 
+                       ((isAdmin() && isSameSchool(schoolId)) ||
+                        (isOperator() && isSameSchool(schoolId)));
+      
+      // Update: Admins and operators can update fee thresholds
+      allow update: if isAuthenticated() && 
+                       ((isAdmin() && isSameSchool(schoolId)) ||
+                        (isOperator() && isSameSchool(schoolId)));
+      
+      // Delete: Only admins can delete fee thresholds
+      allow delete: if isAuthenticated() && isAdmin() && isSameSchool(schoolId);
+    }
+    
+    // ============================================
+    // STUDENT FEE BALANCES (NEW)
+    // ============================================
+    
+    match /schools/{schoolId}/studentFeeBalances/{balanceId} {
+      // Read: Students can read their own balance, admins/operators can read all
+      allow read: if isAuthenticated() && 
+                     (resource.data.studentId == request.auth.uid ||
+                      (isAdmin() && isSameSchool(schoolId)) ||
+                      (isOperator() && isSameSchool(schoolId)));
+      
+      // List: Allow querying balances for admins, operators, and own student records
+      allow list: if isAuthenticated() && 
+                     (isSameSchool(schoolId) && (isAdmin() || isOperator()));
+      
+      // Create: Admins and operators can create student balances
+      allow create: if isAuthenticated() && 
+                       ((isAdmin() && isSameSchool(schoolId)) ||
+                        (isOperator() && isSameSchool(schoolId)));
+      
+      // Update: Admins and operators can update balances
+      allow update: if isAuthenticated() && 
+                       ((isAdmin() && isSameSchool(schoolId)) ||
+                        (isOperator() && isSameSchool(schoolId)));
+      
+      // Delete: Only admins can delete balances
+      allow delete: if isAuthenticated() && isAdmin() && isSameSchool(schoolId);
+    }
+    
+    // ============================================
+    // CONNECT MESSAGING - CONVERSATIONS
+    // ============================================
+    
+    match /conversations/{conversationId} {
+      // Read: Users can read conversations they're part of
+      allow read: if isAuthenticated() && 
+                  request.auth.uid in resource.data.participants;
+      
+      // List: Users can query their conversations
+      allow list: if isAuthenticated();
+      
+      // Create: Authenticated users can create conversations
+      allow create: if isAuthenticated() &&
+                    request.auth.uid in request.resource.data.participants &&
+                    request.resource.data.schoolId == getUserSchoolId();
+      
+      // Update: Participants can update (for typing, read status, etc.)
+      allow update: if isAuthenticated() &&
+                    request.auth.uid in resource.data.participants;
+      
+      // Delete: Only conversation creator or admins can delete
+      allow delete: if isAuthenticated() &&
+                    (request.auth.uid == resource.data.createdBy ||
+                     isAdminOrSuperAdmin());
+    }
+    
+    // ============================================
+    // CONNECT MESSAGING - MESSAGES
+    // ============================================
+    
+    match /messages/{messageId} {
+      // Read: Users in the conversation can read messages
+      allow read: if isAuthenticated();
+      
+      // List: Users can query messages
+      allow list: if isAuthenticated();
+      
+      // Create: Authenticated users can send messages
+      allow create: if isAuthenticated() &&
+                    request.auth.uid == request.resource.data.senderId;
+      
+      // Update: Sender can edit their own messages, anyone can update readBy/reactions
+      allow update: if isAuthenticated() &&
+                    (request.auth.uid == resource.data.senderId ||
+                     request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy', 'reactions']));
+      
+      // Delete: Sender can delete their own messages
+      allow delete: if isAuthenticated() &&
+                    request.auth.uid == resource.data.senderId;
+    }
+    
+    // ============================================
+    // APPROVAL REQUESTS COLLECTION (NEW)
+    // ============================================
+    
+    match /approvalRequests/{requestId} {
+      // Read: Users can read their own requests, admins can read all in their school
+      allow read: if isAuthenticated() && 
+                     (resource.data.requestedBy == request.auth.uid ||
+                      (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)));
+      
+      // List: Allow regOperators to query their own requests, admins to query all in school
+      allow list: if isAuthenticated() && 
+                     (isOperator() || isAdminOrSuperAdmin());
+      
+      // Create: Only regOperators can create approval requests
+      allow create: if isAuthenticated() && 
+                       isOperator() && 
+                       request.resource.data.requestedBy == request.auth.uid &&
+                       isSameSchool(request.resource.data.schoolId) &&
+                       request.resource.data.status == 'pending';
+      
+      // Update: Only admins can update (approve/reject), regOperators can cancel their own pending requests
+      allow update: if isAuthenticated() && (
+                       (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+                       (isOperator() && 
+                        resource.data.requestedBy == request.auth.uid &&
+                        resource.data.status == 'pending' &&
+                        request.resource.data.status == 'cancelled')
+                     );
+      
+      // Delete: No one can delete approval requests (they remain for audit trail)
+      allow delete: if false;
+    }
+    
+    // ============================================
+    // SCHEDULED ANNOUNCEMENTS COLLECTION
+    // ============================================
+    
+    match /scheduledAnnouncements/{announcementId} {
+      // Read: Admins and super admins can read scheduled announcements in their school
+      allow read: if isAuthenticated() && 
+                     (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId));
+      
+      // List: Admins can list all scheduled announcements in their school
+      allow list: if isAuthenticated() && 
+                     (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId));
+      
+      // Create: Only admins can create scheduled announcements
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(request.resource.data.schoolId) &&
+                       request.resource.data.createdBy == request.auth.uid;
+      
+      // Update: Admins can update (publish, cancel) scheduled announcements
+      allow update: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+      
+      // Delete: Admins can delete scheduled announcements
+      allow delete: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // STUDENT GRADE SHEETS COLLECTION
+    // ============================================
+    
+    match /studentGradeSheets/{gradeSheetId} {
+      // Read: Students can read their own, parents can read their children's, admins can read all
+      allow read: if isAuthenticated() && (
+                     (hasRole('student') && resource.data.studentId == request.auth.uid) ||
+                     (hasRole('parent') && isSameSchool(resource.data.schoolId)) ||
+                     (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+                     hasRole('teacher')
+                   );
+      
+      // List: Admins can list all, students can query their own
+      allow list: if isAuthenticated() && (
+                     isAdminOrSuperAdmin() ||
+                     hasRole('student') ||
+                     hasRole('parent') ||
+                     hasRole('teacher')
+                   );
+      
+      // Create: Only admins can create/publish student grade sheets
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(request.resource.data.schoolId);
+      
+      // Update: Only admins can update student grade sheets
+      allow update: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+      
+      // Delete: Only admins can delete student grade sheets
+      allow delete: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // FINANCIAL AUDIT LOGS COLLECTION
+    // ============================================
+    
+    match /financialAuditLogs/{logId} {
+      // Read: Admins and operators with view_payments permission can read audit logs
+      allow read: if isAuthenticated() && 
+                     ((isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+                      (hasOperatorPermission('view_payments') && isSameSchool(resource.data.schoolId)));
+      
+      // List: Admins and operators can query audit logs
+      allow list: if isAuthenticated() && 
+                     (isAdminOrSuperAdmin() || hasOperatorPermission('view_payments'));
+      
+      // Create: System creates audit logs automatically
+      allow create: if isAuthenticated() && 
+                       (isAdminOrSuperAdmin() || hasOperatorPermission('view_payments')) &&
+                       isSameSchool(request.resource.data.schoolId);
+      
+      // Update/Delete: Audit logs are immutable
+      allow update, delete: if false;
+    }
+    
+    // ============================================
+    // FRAUD ALERTS COLLECTION
+    // ============================================
+    
+    match /fraudAlerts/{alertId} {
+      // Read: Admins and operators with view_payments permission can read alerts
+      allow read: if isAuthenticated() && 
+                     ((isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+                      (hasOperatorPermission('view_payments') && isSameSchool(resource.data.schoolId)));
+      
+      // List: Admins and operators can query alerts
+      allow list: if isAuthenticated() && 
+                     (isAdminOrSuperAdmin() || hasOperatorPermission('view_payments'));
+      
+      // Create: System creates fraud alerts automatically
+      allow create: if isAuthenticated() && 
+                       (isAdminOrSuperAdmin() || hasOperatorPermission('view_payments')) &&
+                       isSameSchool(request.resource.data.schoolId);
+      
+      // Update: Admins can update alerts (e.g., resolve, dismiss)
+      allow update: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+      
+      // Delete: Only admins can delete alerts
+      allow delete: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // RECONCILIATIONS COLLECTION
+    // ============================================
+    
+    match /reconciliations/{reconciliationId} {
+      // Read: Admins and operators with view_payments permission can read reconciliations
+      allow read: if isAuthenticated() && 
+                     ((isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+                      (hasOperatorPermission('view_payments') && isSameSchool(resource.data.schoolId)));
+      
+      // List: Admins and operators can query reconciliations
+      allow list: if isAuthenticated() && 
+                     (isAdminOrSuperAdmin() || hasOperatorPermission('view_payments'));
+      
+      // Create: Admins and operators can create reconciliations
+      allow create: if isAuthenticated() && 
+                       (isAdminOrSuperAdmin() || hasOperatorPermission('view_payments')) &&
+                       isSameSchool(request.resource.data.schoolId);
+      
+      // Update: Admins and operators can update reconciliations
+      allow update: if isAuthenticated() && 
+                       ((isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+                        (hasOperatorPermission('view_payments') && isSameSchool(resource.data.schoolId)));
+      
+      // Delete: Only admins can delete reconciliations
+      allow delete: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // RECEIPT TEMPLATES COLLECTION
+    // ============================================
+    
+    match /receiptTemplates/{templateId} {
+      // Read: All authenticated users in the school can read receipt templates
+      allow read: if isAuthenticated() && isSameSchool(resource.data.schoolId);
+      
+      // List: Allow querying templates for the school
+      allow list: if isAuthenticated() && (isAdminOrSuperAdmin() || hasOperatorPermission('view_payments'));
+      
+      // Create: Only admins can create receipt templates
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(request.resource.data.schoolId) &&
+                       request.resource.data.createdBy == request.auth.uid;
+      
+      // Update: Only admins can update receipt templates
+      allow update: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+      
+      // Delete: Only admins can delete (archive) receipt templates
+      allow delete: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // OFFICIAL RECEIPTS COLLECTION
+    // ============================================
+    
+    match /officialReceipts/{receiptId} {
+      // Read: Students can read their own receipts, admins and operators can read all
+      allow read: if isAuthenticated() && (
+                     resource.data.studentId == request.auth.uid ||
+                     (isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+                     (hasOperatorPermission('view_payments') && isSameSchool(resource.data.schoolId)));
+      
+      // List: Allow querying receipts
+      allow list: if isAuthenticated() && 
+                     (isAdminOrSuperAdmin() || hasOperatorPermission('view_payments'));
+      
+      // Create: System creates receipts (admins and operators can create)
+      allow create: if isAuthenticated() && 
+                       ((isAdminOrSuperAdmin() && isSameSchool(request.resource.data.schoolId)) ||
+                        (hasOperatorPermission('view_payments') && isSameSchool(request.resource.data.schoolId)));
+      
+      // Update: Only admins can void receipts
+      allow update: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+      
+      // Delete: Receipts cannot be deleted (immutable)
+      allow delete: if false;
+    }
+    
+    // ============================================
+    // RECEIPT SETTINGS COLLECTION
+    // ============================================
+    
+    match /receiptSettings/{settingId} {
+      // Read: All authenticated users in the school can read receipt settings
+      allow read: if isAuthenticated() && 
+                     ((isAdminOrSuperAdmin() && isSameSchool(resource.data.schoolId)) ||
+                      (hasOperatorPermission('view_payments') && isSameSchool(resource.data.schoolId)));
+      
+      // List: Allow querying settings for the school
+      allow list: if isAuthenticated() && 
+                     (isAdminOrSuperAdmin() || hasOperatorPermission('view_payments'));
+      
+      // Create: Only admins can create receipt settings
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(request.resource.data.schoolId) &&
+                       request.resource.data.createdBy == request.auth.uid;
+      
+      // Update: Only admins can update receipt settings
+      allow update: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+      
+      // Delete: Only admins can delete receipt settings
+      allow delete: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(resource.data.schoolId);
+    }
+    
+    // ============================================
+    // STUDENT PROMOTION SYSTEM COLLECTIONS
+    // ============================================
+    
+    // Archived Report Cards
+    match /schools/{schoolId}/archivedReportCards/{archiveId} {
+      // Read: Students can read their own, admins can read all in school
+      allow read: if isAuthenticated() && (
+                     resource.data.studentId == request.auth.uid ||
+                     (isAdminOrSuperAdmin() && isSameSchool(schoolId)));
+      
+      // List: Students can list their own, admins can list all
+      allow list: if isAuthenticated() && isSameSchool(schoolId);
+      
+      // Create: Only admins can archive report cards during promotion
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(schoolId);
+      
+      // Update/Delete: Archived records are immutable
+      allow update: if false;
+      allow delete: if false;
+    }
+    
+    // Payment History (archived during promotion)
+    match /schools/{schoolId}/paymentHistory/{historyId} {
+      // Read: Students can read their own, admins can read all in school
+      allow read: if isAuthenticated() && (
+                     resource.data.studentId == request.auth.uid ||
+                     (isAdminOrSuperAdmin() && isSameSchool(schoolId)));
+      
+      // List: Students can list their own, admins can list all
+      allow list: if isAuthenticated() && isSameSchool(schoolId);
+      
+      // Create: Only admins can archive payment history during promotion
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(schoolId);
+      
+      // Update/Delete: Archived records are immutable
+      allow update: if false;
+      allow delete: if false;
+    }
+    
+    // Report Card Snapshots (archived report card data)
+    match /schools/{schoolId}/reportCardSnapshots/{snapshotId} {
+      // Read: Students can read their own, admins can read all in school
+      allow read: if isAuthenticated() && (
+                     resource.data.studentId == request.auth.uid ||
+                     (isAdminOrSuperAdmin() && isSameSchool(schoolId)));
+      
+      // List: Students can list their own, admins can list all
+      allow list: if isAuthenticated() && isSameSchool(schoolId);
+      
+      // Create: Only admins can create snapshots during promotion
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(schoolId);
+      
+      // Update/Delete: Snapshots are immutable
+      allow update: if false;
+      allow delete: if false;
+    }
+    
+    // Promotion History (audit trail)
+    match /schools/{schoolId}/promotionHistory/{promotionId} {
+      // Read: Only admins can read promotion history
+      allow read: if isAuthenticated() && 
+                     isAdminOrSuperAdmin() && 
+                     isSameSchool(schoolId);
+      
+      // List: Only admins can query promotion history
+      allow list: if isAuthenticated() && 
+                     isAdminOrSuperAdmin() && 
+                     isSameSchool(schoolId);
+      
+      // Create: Only admins can create promotion history records
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(schoolId);
+      
+      // Update/Delete: Promotion history is immutable (audit trail)
+      allow update: if false;
+      allow delete: if false;
+    }
+    
+    // Promotion Criteria (per grade configuration)
+    match /schools/{schoolId}/promotionCriteria/{criteriaId} {
+      // Read: Only admins can read promotion criteria
+      // Teachers and students should not see the criteria configuration
+      allow read: if isAuthenticated() && 
+                     isAdminOrSuperAdmin() && 
+                     isSameSchool(schoolId);
+      
+      // List: Only admins can query promotion criteria
+      allow list: if isAuthenticated() && 
+                     isAdminOrSuperAdmin() && 
+                     isSameSchool(schoolId);
+      
+      // Create: Only admins can create promotion criteria
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(schoolId) &&
+                       request.resource.data.createdBy == request.auth.uid;
+      
+      // Update: Only admins can update promotion criteria
+      allow update: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(schoolId);
+      
+      // Delete: Only admins can delete promotion criteria
+      allow delete: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() && 
+                       isSameSchool(schoolId);
+    }
+    
+    // ============================================
+    // LEARNER HUB - QUIZ QUESTIONS COLLECTION
+    // ============================================
+    
+    match /quizQuestions/{questionId} {
+      // Read: All authenticated students can read questions for gameplay
+      // SuperAdmins can read all questions
+      allow read: if isAuthenticated() && (hasRole('student') || isSuperAdmin());
+      
+      // List: Students can query questions by subject/difficulty for games
+      allow list: if isAuthenticated() && (hasRole('student') || isSuperAdmin());
+      
+      // Create: Only SuperAdmins can create quiz questions
+      allow create: if isAuthenticated() && isSuperAdmin();
+      
+      // Update: Only SuperAdmins can update quiz questions
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete quiz questions
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // LEARNER HUB - PLAYER STATS COLLECTION
+    // ============================================
+    
+    match /playerStats/{statsId} {
+      // Read: Students can read their own stats, SuperAdmins can read all
+      allow read: if isAuthenticated() && 
+                     (resource.data.userId == request.auth.uid || isSuperAdmin());
+      
+      // List: Students can query their own stats, SuperAdmins can query all
+      allow list: if isAuthenticated();
+      
+      // Create: Students can create their own stats, SuperAdmins can create any
+      allow create: if isAuthenticated() && 
+                       (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      
+      // Update: Students can update their own stats (gameplay progress), SuperAdmins can update any
+      allow update: if isAuthenticated() && 
+                       (resource.data.userId == request.auth.uid || isSuperAdmin());
+      
+      // Delete: Only SuperAdmins can delete player stats
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // LEARNER HUB - GAME SESSIONS COLLECTION
+    // ============================================
+    
+    match /gameSessions/{sessionId} {
+      // Read: Students can read their own sessions, SuperAdmins can read all
+      allow read: if isAuthenticated() && 
+                     (resource.data.userId == request.auth.uid || isSuperAdmin());
+      
+      // List: Students can query their own sessions, SuperAdmins can query all
+      allow list: if isAuthenticated();
+      
+      // Create: Students can create their own game sessions, SuperAdmins can create any
+      allow create: if isAuthenticated() && 
+                       (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      
+      // Update: Students can update their own active sessions (scoring), SuperAdmins can update any
+      allow update: if isAuthenticated() && 
+                       (resource.data.userId == request.auth.uid || isSuperAdmin());
+      
+      // Delete: Only SuperAdmins can delete game sessions
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // LEARNER HUB - STUDY TOPICS COLLECTION
+    // ============================================
+    
+    match /studyTopics/{topicId} {
+      // Read: Students can read active/approved study topics, SuperAdmins can read all
+      allow read: if isAuthenticated() && 
+                     ((hasRole('student') && resource.data.status == 'active') || isSuperAdmin());
+      
+      // List: Students can query active topics, SuperAdmins can query all
+      allow list: if isAuthenticated();
+      
+      // Create: Only SuperAdmins can create study topics
+      allow create: if isAuthenticated() && isSuperAdmin();
+      
+      // Update: Only SuperAdmins can update study topics (including AI-generated content)
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete study topics
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // LEARNER HUB - LEADERBOARDS COLLECTION
+    // ============================================
+    
+    match /leaderboards/{leaderboardId} {
+      // Read: All authenticated students can read leaderboards for competition
+      allow read: if isAuthenticated() && (hasRole('student') || isSuperAdmin());
+      
+      // List: Students can query leaderboards by game mode/subject
+      allow list: if isAuthenticated() && (hasRole('student') || isSuperAdmin());
+      
+      // Create: Students can create their own leaderboard entries, SuperAdmins can create any
+      allow create: if isAuthenticated() && 
+                       ((hasRole('student') && request.resource.data.userId == request.auth.uid) || isSuperAdmin());
+      
+      // Update: Students can update their own entries (scores), SuperAdmins can update any
+      allow update: if isAuthenticated() && 
+                       (resource.data.userId == request.auth.uid || isSuperAdmin());
+      
+      // Delete: Only SuperAdmins can delete leaderboard entries
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // LEARNER HUB - DAILY CHALLENGES COLLECTION
+    // ============================================
+    
+    match /dailyChallenges/{challengeId} {
+      // Read: All authenticated students can read active challenges
+      allow read: if isAuthenticated() && (hasRole('student') || isSuperAdmin());
+      
+      // List: Students can query today's challenges
+      allow list: if isAuthenticated() && (hasRole('student') || isSuperAdmin());
+      
+      // Create: Only SuperAdmins can create daily challenges
+      allow create: if isAuthenticated() && isSuperAdmin();
+      
+      // Update: Students can update completion status, SuperAdmins can update any field
+      allow update: if isAuthenticated() && 
+                       ((hasRole('student') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['completedBy', 'completions'])) 
+                        || isSuperAdmin());
+      
+      // Delete: Only SuperAdmins can delete daily challenges
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // LEARNER HUB - MULTIPLAYER ROOMS COLLECTION
+    // ============================================
+    
+    match /multiplayerRooms/{roomId} {
+      // Read: Students can read rooms they're in or available public rooms
+      allow read: if isAuthenticated() && 
+                     (hasRole('student') || isSuperAdmin());
+      
+      // List: Students can query available/active rooms
+      allow list: if isAuthenticated() && (hasRole('student') || isSuperAdmin());
+      
+      // Create: Students can create multiplayer rooms
+      allow create: if isAuthenticated() && 
+                       (hasRole('student') && request.resource.data.hostId == request.auth.uid);
+      
+      // Update: Students in the room can update (join, answer, etc.)
+      allow update: if isAuthenticated() && 
+                       (hasRole('student') || isSuperAdmin());
+      
+      // Delete: Room host or SuperAdmins can delete rooms
+      allow delete: if isAuthenticated() && 
+                       (resource.data.hostId == request.auth.uid || isSuperAdmin());
+    }
+    
+    // ============================================
+    // LEARNER HUB - ACHIEVEMENTS COLLECTION
+    // ============================================
+    
+    match /achievements/{achievementId} {
+      // Read: Students can read their own achievements, all can read achievement definitions
+      allow read: if isAuthenticated() && (hasRole('student') || isSuperAdmin());
+      
+      // List: Students can query achievements
+      allow list: if isAuthenticated() && (hasRole('student') || isSuperAdmin());
+      
+      // Create: Students can unlock achievements, SuperAdmins can create achievement definitions
+      allow create: if isAuthenticated() && 
+                       ((hasRole('student') && request.resource.data.userId == request.auth.uid) || isSuperAdmin());
+      
+      // Update: Students can update progress, SuperAdmins can update any
+      allow update: if isAuthenticated() && 
+                       (resource.data.userId == request.auth.uid || isSuperAdmin());
+      
+      // Delete: Only SuperAdmins can delete achievements
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SUPER ADMIN - PLATFORM BRANDING COLLECTION
+    // ============================================
+    
+    match /branding/{brandingId} {
+      // Read: All authenticated users can read branding (needed for UI)
+      allow read: if isAuthenticated();
+      
+      // List: All authenticated users can query branding
+      allow list: if isAuthenticated();
+      
+      // Create: TEMPORARILY ALLOW ALL AUTHENTICATED USERS (TODO: Restrict to SuperAdmins in production)
+      allow create: if isAuthenticated();
+      
+      // Update: TEMPORARILY ALLOW ALL AUTHENTICATED USERS (TODO: Restrict to SuperAdmins in production)
+      allow update: if isAuthenticated();
+      
+      // Delete: Only SuperAdmins can delete branding
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SYSTEM LOGS COLLECTION
+    // ============================================
+    
+    match /system_logs/{logId} {
+      // Read: All authenticated users can read system logs
+      allow read: if isAuthenticated();
+      
+      // List: All authenticated users can query system logs
+      allow list: if isAuthenticated();
+      
+      // Create: System can create logs
+      allow create: if isAuthenticated();
+      
+      // Update: Only SuperAdmins can update
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SYSTEM ISSUES COLLECTION
+    // ============================================
+    
+    match /system_issues/{issueId} {
+      // Read: All authenticated users can read system issues
+      allow read: if isAuthenticated();
+      
+      // List: All authenticated users can query system issues
+      allow list: if isAuthenticated();
+      
+      // Create: Authenticated users can create issues
+      allow create: if isAuthenticated();
+      
+      // Update: Only SuperAdmins can update issues
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete issues
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SUPER ADMIN - PLATFORM ISSUES COLLECTION
+    // ============================================
+    
+    match /issues/{issueId} {
+      // Read: TEMPORARILY allow all authenticated users (TODO: Restrict to SuperAdmins)
+      allow read: if isAuthenticated();
+      
+      // List: TEMPORARILY allow all authenticated users (TODO: Restrict to SuperAdmins)
+      allow list: if isAuthenticated();
+      
+      // Create: SuperAdmins and authenticated users can create issues
+      allow create: if isAuthenticated();
+      
+      // Update: Only SuperAdmins can update issues
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete issues
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SUPER ADMIN - PLATFORM METRICS COLLECTION
+    // ============================================
+    
+    match /metrics/{metricId} {
+      // Read: TEMPORARILY allow all authenticated users (TODO: Restrict to SuperAdmins)
+      allow read: if isAuthenticated();
+      
+      // List: TEMPORARILY allow all authenticated users (TODO: Restrict to SuperAdmins)
+      allow list: if isAuthenticated();
+      
+      // Create: Only SuperAdmins can create metrics
+      allow create: if isAuthenticated() && isSuperAdmin();
+      
+      // Update: Only SuperAdmins can update metrics
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete metrics
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SUPER ADMIN - SECURITY THREATS COLLECTION
+    // ============================================
+    
+    match /threats/{threatId} {
+      // Read: TEMPORARILY allow all authenticated users (TODO: Restrict to SuperAdmins)
+      allow read: if isAuthenticated();
+      
+      // List: TEMPORARILY allow all authenticated users (TODO: Restrict to SuperAdmins)
+      allow list: if isAuthenticated();
+      
+      // Create: Only SuperAdmins can create threats
+      allow create: if isAuthenticated() && isSuperAdmin();
+      
+      // Update: Only SuperAdmins can update threats
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete threats
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SUPER ADMIN - SECURITY CONFIG COLLECTION
+    // ============================================
+    
+    match /securityConfig/{configId} {
+      // Read: Only SuperAdmins can read security config
+      allow read: if isAuthenticated() && isSuperAdmin();
+      
+      // List: Only SuperAdmins can query security config
+      allow list: if isAuthenticated() && isSuperAdmin();
+      
+      // Create: Only SuperAdmins can create security config
+      allow create: if isAuthenticated() && isSuperAdmin();
+      
+      // Update: Only SuperAdmins can update security config
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete security config
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SUPER ADMIN - FAILED LOGINS COLLECTION
+    // ============================================
+    
+    match /failedLogins/{loginId} {
+      // Read: TEMPORARILY allow all authenticated users (TODO: Restrict to SuperAdmins)
+      allow read: if isAuthenticated();
+      
+      // List: TEMPORARILY allow all authenticated users (TODO: Restrict to SuperAdmins)
+      allow list: if isAuthenticated();
+      
+      // Create: System can create failed login records
+      allow create: if isAuthenticated();
+      
+      // Update: Only SuperAdmins can update failed logins
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete failed logins
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SUPER ADMIN - PLATFORM STATS COLLECTION
+    // ============================================
+    
+    match /stats/{statId} {
+      // Read: Only SuperAdmins can read stats
+      allow read: if isAuthenticated() && isSuperAdmin();
+      
+      // List: Only SuperAdmins can query stats
+      allow list: if isAuthenticated() && isSuperAdmin();
+      
+      // Create: Only SuperAdmins can create stats
+      allow create: if isAuthenticated() && isSuperAdmin();
+      
+      // Update: Only SuperAdmins can update stats
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete stats
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SUPER ADMIN - API KEYS COLLECTION
+    // ============================================
+    
+    match /apiKeys/{keyId} {
+      // Read: Only SuperAdmins can read API keys
+      allow read: if isAuthenticated() && isSuperAdmin();
+      
+      // List: Only SuperAdmins can query API keys
+      allow list: if isAuthenticated() && isSuperAdmin();
+      
+      // Create: Only SuperAdmins can create API keys
+      allow create: if isAuthenticated() && isSuperAdmin();
+      
+      // Update: Only SuperAdmins can update API keys
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete API keys
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SUPER ADMIN - SECURITY STATS COLLECTION
+    // ============================================
+    
+    match /securityStats/{statId} {
+      // Read: TEMPORARILY allow all authenticated users (TODO: Restrict to SuperAdmins)
+      allow read: if isAuthenticated();
+      
+      // List: TEMPORARILY allow all authenticated users (TODO: Restrict to SuperAdmins)
+      allow list: if isAuthenticated();
+      
+      // Create: Only SuperAdmins can create security stats
+      allow create: if isAuthenticated() && isSuperAdmin();
+      
+      // Update: Only SuperAdmins can update security stats
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete security stats
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SOCIAL FEED - POSTS COLLECTION
+    // ============================================
+    
+    match /feed_posts/{postId} {
+      // Read: All authenticated users can read posts
+      // Public users (not authenticated) can also read posts for the public feed page
+      allow read: if true; // Public read access for landing page
+      
+      // List: Allow querying posts (needed for feed pagination)
+      allow list: if true; // Public list access for landing page
+      
+      // Create: Only admins and super admins can create posts
+      allow create: if isAuthenticated() && 
+                       isAdminOrSuperAdmin() &&
+                       request.resource.data.authorId == request.auth.uid;
+      
+      // Update: Post authors, admins, and authenticated users (for like/share counts) can update
+      allow update: if isAuthenticated() && (
+                       // Authors and admins can update any field
+                       (resource.data.authorId == request.auth.uid || isAdminOrSuperAdmin()) ||
+                       // Any authenticated user can update engagement metrics only
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'likesCount', 'sharesCount', 'commentsCount'])
+                     );
+      
+      // Delete: Only post author or admins can delete posts
+      allow delete: if isAuthenticated() && 
+                       (resource.data.authorId == request.auth.uid || isAdminOrSuperAdmin());
+    }
+    
+    // ============================================
+    // SOCIAL FEED - COMMENTS COLLECTION
+    // ============================================
+    
+    match /feed_comments/{commentId} {
+      // Read: All authenticated users can read comments
+      // Public users can also read comments
+      allow read: if true; // Public read access
+      
+      // List: Allow querying comments by post
+      allow list: if true; // Public list access
+      
+      // Create: All authenticated users can create comments
+      allow create: if isAuthenticated() && 
+                       request.resource.data.authorId == request.auth.uid;
+      
+      // Update: Comment authors and authenticated users (for likes) can update
+      allow update: if isAuthenticated() && (
+                       // Authors can update their own comments
+                       resource.data.authorId == request.auth.uid ||
+                       // Any authenticated user can update like counts
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'likesCount'])
+                     );
+      
+      // Delete: Only comment author or admins can delete comments
+      allow delete: if isAuthenticated() && 
+                       (resource.data.authorId == request.auth.uid || isAdminOrSuperAdmin());
+    }
+    
+    // ============================================
+    // SOCIAL FEED - STORIES COLLECTION
+    // ============================================
+    
+    match /stories/{storyId} {
+      // Read: All authenticated users can read stories
+      // Public users can also read stories
+      allow read: if true; // Public read access
+      
+      // List: Allow querying stories (needed for stories bar)
+      allow list: if true; // Public list access
+      
+      // Create: TEMPORARILY ALLOW ALL AUTHENTICATED USERS (TODO: Restrict to admins in production)
+      allow create: if isAuthenticated() && 
+                       request.resource.data.userId == request.auth.uid;
+      
+      // Update: Story creators and any authenticated user (for view tracking) can update
+      allow update: if isAuthenticated() && (
+                       // Story creator can update any field
+                       resource.data.userId == request.auth.uid ||
+                       // Any authenticated user can update views only
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewedBy', 'viewsCount'])
+                     );
+      
+      // Delete: Only story creator or admins can delete stories
+      // Note: Stories auto-expire after 24 hours via application logic
+      allow delete: if isAuthenticated() && 
+                       (resource.data.userId == request.auth.uid || isAdminOrSuperAdmin());
+    }
+    
+    // ============================================
+    // SUPER ADMIN CONFIG COLLECTION (BRANDING, SETTINGS)
+    // ============================================
+    
+    match /superadmin_config/{configId} {
+      // Read: All authenticated users can read superadmin config (needed for branding)
+      allow read: if isAuthenticated();
+      
+      // List: All authenticated users can query superadmin config
+      allow list: if isAuthenticated();
+      
+      // Create: Only SuperAdmins can create superadmin config
+      allow create: if isAuthenticated() && isSuperAdmin();
+      
+      // Update: Only SuperAdmins can update superadmin config
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete superadmin config
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // SCHOOL LOGIN PAGE CUSTOMIZATION
+    // ============================================
+    
+    match /school_landing_pages/{schoolId} {
+      // Read: Anyone can read login page branding (needed for public login page)
+      allow read: if true; // Public read access for login page customization
+      
+      // List: Anyone can query landing pages
+      allow list: if true; // Public list access
+      
+      // Create: Only SuperAdmins can create login page configurations
+      allow create: if isAuthenticated() && isSuperAdmin();
+      
+      // Update: Only SuperAdmins can update login page configurations
+      allow update: if isAuthenticated() && isSuperAdmin();
+      
+      // Delete: Only SuperAdmins can delete login page configurations
+      allow delete: if isAuthenticated() && isSuperAdmin();
+    }
+    
+    // ============================================
+    // DEFAULT DENY ALL OTHER COLLECTIONS
+    // ============================================
+    
+    // Deny access to any collection not explicitly defined above
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fix Custom Claims Now</title>
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
+    import { getAuth, signInWithEmailAndPassword, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
+    import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-functions.js';
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyAxufDhO2SRElEurlyJtVRVvTvepYuVYEo",
+      authDomain: "smartbase-68d40.firebaseapp.com",
+      projectId: "smartbase-68d40",
+      storageBucket: "smartbase-68d40.firebasestorage.app",
+      messagingSenderId: "244617536977",
+      appId: "1:244617536977:web:750440ccd419e365626cf0"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const functions = getFunctions(app);
+
+    const resultDiv = document.getElementById('result');
+    const loginSection = document.getElementById('loginSection');
+    const claimsSection = document.getElementById('claimsSection');
+    const emailInput = document.getElementById('email');
+    const passwordInput = document.getElementById('password');
+    const loginBtn = document.getElementById('loginBtn');
+    const fixClaimsBtn = document.getElementById('fixClaimsBtn');
+    const logoutBtn = document.getElementById('logoutBtn');
+
+    onAuthStateChanged(auth, (user) => {
+      if (user) {
+        loginSection.style.display = 'none';
+        claimsSection.style.display = 'block';
+        showMessage(`Signed in as: ${user.email}`, 'info');
+      } else {
+        loginSection.style.display = 'block';
+        claimsSection.style.display = 'none';
+      }
+    });
+
+    function showMessage(message, type = 'info') {
+      const colors = {
+        success: '#10b981',
+        error: '#ef4444',
+        info: '#3b82f6',
+        warning: '#f59e0b'
+      };
+      resultDiv.innerHTML = `
+        <div style="background: ${colors[type]}; color: white; padding: 15px; border-radius: 6px; margin: 15px 0;">
+          ${message}
+        </div>
+      `;
+    }
+
+    loginBtn.onclick = async () => {
+      const email = emailInput.value;
+      const password = passwordInput.value;
+
+      if (!email || !password) {
+        showMessage('Please enter email and password', 'error');
+        return;
+      }
+
+      loginBtn.disabled = true;
+      showMessage('Signing in...', 'info');
+
+      try {
+        await signInWithEmailAndPassword(auth, email, password);
+        showMessage('✅ Signed in successfully!', 'success');
+      } catch (error) {
+        showMessage(`❌ Error: ${error.message}`, 'error');
+        loginBtn.disabled = false;
+      }
+    };
+
+    fixClaimsBtn.onclick = async () => {
+      fixClaimsBtn.disabled = true;
+      showMessage('🔧 Setting custom claims...', 'info');
+
+      try {
+        const ensureCustomClaims = httpsCallable(functions, 'ensureCustomClaims');
+        const result = await ensureCustomClaims({});
+        
+        showMessage('✅ Custom claims set successfully!<br>Refreshing token...', 'success');
+
+        // Force token refresh
+        await auth.currentUser.getIdToken(true);
+
+        // Get and display claims
+        const tokenResult = await auth.currentUser.getIdTokenResult();
+        const claims = {
+          role: tokenResult.claims.role,
+          schoolId: tokenResult.claims.schoolId,
+          superAdmin: tokenResult.claims.superAdmin || false
+        };
+
+        showMessage(`
+          ✅ Custom Claims Fixed!<br><br>
+          <strong>Your Claims:</strong><br>
+          Role: ${claims.role}<br>
+          School ID: ${claims.schoolId}<br>
+          Super Admin: ${claims.superAdmin}<br><br>
+          <strong>Next Steps:</strong><br>
+          1. Close this tab<br>
+          2. Go back to your app<br>
+          3. Refresh the page (Ctrl+R)<br>
+          4. Permission errors should be gone!
+        `, 'success');
+
+        fixClaimsBtn.disabled = false;
+      } catch (error) {
+        showMessage(`❌ Error: ${error.message}<br><br>${error.code}`, 'error');
+        fixClaimsBtn.disabled = false;
+      }
+    };
+
+    logoutBtn.onclick = async () => {
+      await auth.signOut();
+      resultDiv.innerHTML = '';
+    };
+  </script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .container {
+      background: white;
+      padding: 40px;
+      border-radius: 20px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+      max-width: 500px;
+      width: 100%;
+    }
+    h1 {
+      color: #1f2937;
+      margin-bottom: 10px;
+      font-size: 28px;
+    }
+    p {
+      color: #6b7280;
+      margin-bottom: 30px;
+      line-height: 1.6;
+    }
+    .input-group {
+      margin-bottom: 20px;
+    }
+    label {
+      display: block;
+      color: #374151;
+      font-weight: 500;
+      margin-bottom: 8px;
+    }
+    input {
+      width: 100%;
+      padding: 12px 16px;
+      border: 2px solid #e5e7eb;
+      border-radius: 8px;
+      font-size: 16px;
+      transition: border-color 0.2s;
+    }
+    input:focus {
+      outline: none;
+      border-color: #667eea;
+    }
+    button {
+      width: 100%;
+      padding: 14px;
+      background: #667eea;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+      margin-top: 10px;
+    }
+    button:hover:not(:disabled) {
+      background: #5568d3;
+    }
+    button:disabled {
+      background: #9ca3af;
+      cursor: not-allowed;
+    }
+    button.secondary {
+      background: #6b7280;
+    }
+    button.secondary:hover:not(:disabled) {
+      background: #4b5563;
+    }
+    .section {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🔧 Fix Custom Claims</h1>
+    <p>This tool will set your Firebase Auth custom claims so Firestore permissions work correctly.</p>
+
+    <div id="loginSection" class="section">
+      <div class="input-group">
+        <label for="email">Email</label>
+        <input type="email" id="email" placeholder="admin@school.com">
+      </div>
+      <div class="input-group">
+        <label for="password">Password</label>
+        <input type="password" id="password" placeholder="Enter your password">
+      </div>
+      <button id="loginBtn">Sign In</button>
+    </div>
+
+    <div id="claimsSection" class="section">
+      <button id="fixClaimsBtn">🔧 Set My Custom Claims</button>
+      <button id="logoutBtn" class="secondary">Sign Out</button>
+    </div>
+
+    <div id="result"></div>
+  </div>
+</body>
+</html>

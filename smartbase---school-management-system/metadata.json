@@ -1,0 +1,8 @@
+{
+  "name": "SMARTBASE - School Management System",
+  "description": "A comprehensive school management system with role-based access, real-time features, and AI integration. This demo showcases the Student's Learners Dashboard with gamified quizzes and analytics.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}

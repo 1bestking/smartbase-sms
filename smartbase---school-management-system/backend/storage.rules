@@ -1,0 +1,107 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isAdmin() {
+      return request.auth != null && 
+             firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role in ['admin', 'super-admin'];
+    }
+    
+    function belongsToSchool(schoolId) {
+      return request.auth != null && 
+             firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.schoolId == schoolId;
+    }
+    
+    // Valid file size limits
+    function isValidSize(maxSizeMB) {
+      return request.resource.size < maxSizeMB * 1024 * 1024;
+    }
+    
+    // Valid image types
+    function isImage() {
+      return request.resource.contentType.matches('image/.*');
+    }
+    
+    // Valid document types
+    function isDocument() {
+      return request.resource.contentType in [
+        'application/pdf',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      ];
+    }
+    
+    // School files
+    match /schools/{schoolId}/{allPaths=**} {
+      // Users in the school can read
+      allow read: if belongsToSchool(schoolId) || isAdmin();
+      
+      // Admins can write (max 10MB)
+      allow write: if isAdmin() && isValidSize(10);
+    }
+    
+    // User profile pictures
+    match /users/{userId}/profile/{fileName} {
+      // Users can read any profile picture
+      allow read: if isAuthenticated();
+      
+      // Users can upload their own profile picture (max 5MB, images only)
+      allow write: if isAuthenticated() && 
+                     request.auth.uid == userId && 
+                     isImage() && 
+                     isValidSize(5);
+    }
+    
+    // Student documents
+    match /students/{studentId}/documents/{document} {
+      // School admins and teachers can read
+      allow read: if isAuthenticated();
+      
+      // Admins can upload student documents (max 10MB)
+      allow write: if isAdmin() && 
+                     (isDocument() || isImage()) && 
+                     isValidSize(10);
+    }
+    
+    // Grade sheets and reports
+    match /grades/{schoolId}/{allPaths=**} {
+      // School members can read
+      allow read: if belongsToSchool(schoolId);
+      
+      // Teachers and admins can write (max 5MB)
+      allow write: if isAdmin() && isValidSize(5);
+    }
+    
+    // Attendance records
+    match /attendance/{schoolId}/{allPaths=**} {
+      allow read: if belongsToSchool(schoolId);
+      allow write: if isAdmin() && isValidSize(5);
+    }
+    
+    // Public assets
+    match /public/{allPaths=**} {
+      allow read: if true;
+      allow write: if isAdmin() && isValidSize(10);
+    }
+    
+    // Temporary uploads
+    match /temp/{userId}/{fileName} {
+      allow read, write: if isAuthenticated() && 
+                          request.auth.uid == userId && 
+                          isValidSize(50);
+      // Cleanup temp files older than 24 hours
+    }
+    
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

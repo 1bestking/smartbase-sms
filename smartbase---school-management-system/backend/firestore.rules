@@ -1,0 +1,260 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions - optimized to reduce database reads
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Get role from custom claims (no database read needed)
+    function getRole() {
+      return request.auth.token.role;
+    }
+    
+    function getSchoolId() {
+      return request.auth.token.schoolId;
+    }
+    
+    function hasRole(role) {
+      return isAuthenticated() && getRole() == role;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && getRole() in ['admin', 'super-admin'];
+    }
+    
+    function isTeacher() {
+      return isAuthenticated() && getRole() == 'teacher';
+    }
+    
+    function isStudent() {
+      return isAuthenticated() && getRole() == 'student';
+    }
+    
+    function isParent() {
+      return isAuthenticated() && getRole() == 'parent';
+    }
+    
+    function belongsToSchool(schoolId) {
+      return isAuthenticated() && getSchoolId() == schoolId;
+    }
+    
+    // Users collection - OPEN for backend registration
+    match /users/{userId} {
+      // Allow read for authenticated users (more permissive for backend)
+      allow read: if isAuthenticated();
+      
+      // Allow creation for new user registration (backend creates users)
+      allow create: if true;
+      
+      // Users can update their own data
+      allow update: if isAuthenticated() && 
+                      (isOwner(userId) || isAdmin());
+      
+      // Only admins can delete users
+      allow delete: if isAdmin();
+    }
+    
+    // Schools collection
+    match /schools/{schoolId} {
+      allow read: if belongsToSchool(schoolId) || isAdmin();
+      allow write: if isAdmin();
+    }
+    
+    // Districts collection
+    match /districts/{districtId} {
+      allow read: if isAdmin();
+      allow write: if hasRole('super-admin');
+    }
+    
+    // Notifications collection
+    match /notifications/{notificationId} {
+      // Users can read their own notifications
+      allow read: if isAuthenticated() && 
+                    (resource.data.userId == request.auth.uid || isAdmin());
+      
+      // Allow backend to create notifications
+      allow create: if true;
+      
+      // Users can update their own notifications (mark as read)
+      allow update: if isAuthenticated() && 
+                      (resource.data.userId == request.auth.uid || isAdmin());
+      
+      allow delete: if isAdmin();
+    }
+    
+    // Messages collection (for chat)
+    match /messages/{messageId} {
+      // Users can read messages they sent or received
+      allow read: if isAuthenticated() && 
+                    (resource.data.senderId == request.auth.uid || 
+                     resource.data.recipientId == request.auth.uid);
+      
+      // Users can send messages
+      allow create: if isAuthenticated() && 
+                      request.resource.data.senderId == request.auth.uid;
+      
+      // Users can update their sent messages (mark as read, edit)
+      allow update: if isAuthenticated() && 
+                      (resource.data.senderId == request.auth.uid ||
+                       resource.data.recipientId == request.auth.uid);
+      
+      allow delete: if isAuthenticated() && 
+                      resource.data.senderId == request.auth.uid;
+    }
+    
+    // Email verification tokens - allow backend to write
+    match /emailVerificationTokens/{tokenId} {
+      allow read: if true;
+      allow write: if true; // Backend needs to write these
+    }
+    
+    // Password reset tokens - allow backend to write
+    match /passwordResetTokens/{tokenId} {
+      allow read: if true;
+      allow write: if true; // Backend needs to write these
+    }
+    
+    // Audit logs
+    match /audit_logs/{logId} {
+      allow read: if isAuthenticated() && hasRole('super-admin');
+      allow write: if true; // Backend needs to write audit logs
+    }
+    
+    // Emergency access requests
+    match /emergency_access/{requestId} {
+      allow read: if hasRole('super-admin');
+      allow write: if hasRole('super-admin');
+    }
+    
+    // Public feed
+    match /publicFeed/{feedId} {
+      allow read: if true; // Public read
+      allow write: if isAdmin();
+    }
+    
+    // Students collection
+    match /students/{studentId} {
+      // Students can read their own data, parents can read their children, teachers/admins can read all in school
+      allow read: if isAuthenticated() && (
+        isOwner(studentId) ||
+        isAdmin() ||
+        isTeacher() ||
+        isParent()
+      );
+      
+      // Only admins and registration operators can create students
+      allow create: if isAuthenticated() && getRole() in ['admin', 'super-admin', 'registration-operator'];
+      
+      // Admins can update, students can update their own non-critical fields
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        (isOwner(studentId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['schoolId', 'role', 'grade']))
+      );
+      
+      // Only admins can delete
+      allow delete: if isAdmin();
+    }
+    
+    // Parents collection
+    match /parents/{parentId} {
+      // Parents can read their own data, admins can read all in school
+      allow read: if isAuthenticated() && (
+        isOwner(parentId) ||
+        isAdmin()
+      );
+      
+      // Only admins and registration operators can create parents
+      allow create: if isAuthenticated() && getRole() in ['admin', 'super-admin', 'registration-operator'];
+      
+      // Admins can update, parents can update their own non-critical fields
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        (isOwner(parentId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['schoolId', 'role', 'children']))
+      );
+      
+      // Only admins can delete
+      allow delete: if isAdmin();
+    }
+    
+    // Template assignments - for gradebook (FIXED)
+    match /templateAssignments/{assignmentId} {
+      // Read: Teachers can read their own, admins can read all
+      allow read: if isAuthenticated();
+      
+      // Create: Only admins can create template assignments
+      allow create: if isAdmin();
+      
+      // Update: Teachers can update their own assignments (save grades), admins can update all
+      allow update: if isAuthenticated() && (
+        resource.data.instructorId == request.auth.uid ||
+        resource.data.teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      
+      // Delete: Only admins can delete
+      allow delete: if isAdmin();
+    }
+    
+    // Grade submissions (FIXED)
+    match /gradeSubmissions/{submissionId} {
+      // Read: Teachers can read their own, admins can read all in school
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isTeacher()
+      );
+      
+      // Create: Teachers can create submissions
+      allow create: if isTeacher() && 
+                      request.resource.data.instructorId == request.auth.uid &&
+                      request.resource.data.schoolId == getSchoolId();
+      
+      // Update: Teachers can update their own submissions, admins can update all
+      allow update: if isAuthenticated() && (
+        (resource.data.instructorId == request.auth.uid && isTeacher()) ||
+        (resource.data.teacherId == request.auth.uid && isTeacher()) ||
+        isAdmin()
+      );
+      
+      // Delete: Only admins can delete
+      allow delete: if isAdmin();
+    }
+    
+    // Approved grades
+    match /approvedGrades/{gradeId} {
+      // Everyone in the school can read approved grades
+      allow read: if isAuthenticated() && belongsToSchool(resource.data.schoolId);
+      
+      // Only admins can write approved grades
+      allow write: if isAdmin();
+    }
+    
+    // Grade settings (nested under schools)
+    match /schools/{schoolId}/gradeSettings/{settingId} {
+      // Everyone in the school can read grade settings
+      allow read: if isAuthenticated() && belongsToSchool(schoolId);
+      
+      // Only admins can write grade settings
+      allow write: if isAdmin();
+    }
+    
+    // Teacher class subjects (junction table)
+    match /teacherClassSubjects/{junctionId} {
+      // Teachers and admins can read assignments for their school
+      allow read: if isAuthenticated();
+      
+      // Only admins can write
+      allow write: if isAdmin();
+    }
+    
+    // Default deny all other collections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

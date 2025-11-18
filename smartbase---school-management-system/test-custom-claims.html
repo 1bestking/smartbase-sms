@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Test Firebase Custom Claims</title>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+</head>
+<body>
+  <h1>Firebase Custom Claims Test</h1>
+  <div id="result"></div>
+  
+  <script>
+    // Initialize Firebase (use your config)
+    const firebaseConfig = {
+      apiKey: "AIzaSyAxufDhO2SRElEurlyJtVRVvTvepYuVYEo",
+      authDomain: "smartbase-68d40.firebaseapp.com",
+      projectId: "smartbase-68d40",
+      storageBucket: "smartbase-68d40.firebasestorage.app",
+      messagingSenderId: "244617536977",
+      appId: "1:244617536977:web:750440ccd419e365626cf0"
+    };
+    
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    
+    const resultDiv = document.getElementById('result');
+    
+    auth.onAuthStateChanged(async (user) => {
+      if (user) {
+        // Force token refresh
+        await user.getIdToken(true);
+        
+        // Get token result with claims
+        const tokenResult = await user.getIdTokenResult();
+        
+        resultDiv.innerHTML = `
+          <h2>User: ${user.email}</h2>
+          <h3>Custom Claims:</h3>
+          <pre>${JSON.stringify(tokenResult.claims, null, 2)}</pre>
+          <h3>Important Claims:</h3>
+          <ul>
+            <li><strong>role:</strong> ${tokenResult.claims.role || 'NOT SET'}</li>
+            <li><strong>schoolId:</strong> ${tokenResult.claims.schoolId || 'NOT SET'}</li>
+            <li><strong>superAdmin:</strong> ${tokenResult.claims.superAdmin || 'false'}</li>
+          </ul>
+        `;
+      } else {
+        resultDiv.innerHTML = '<p>No user signed in. Please sign in through your app first.</p>';
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,533 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // ============================================
+    // HELPER FUNCTIONS
+    // ============================================
+    
+    // Check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Get user's role from custom claims
+    function getUserRole() {
+      return request.auth.token.role;
+    }
+    
+    // Check if user has specific role
+    function hasRole(role) {
+      return isAuthenticated() && getUserRole() == role;
+    }
+    
+    // Check if user has any of the specified roles
+    function hasAnyRole(roles) {
+      return isAuthenticated() && getUserRole() in roles;
+    }
+    
+    // Check if user is the owner
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Check if user is admin
+    function isAdmin() {
+      return hasAnyRole(['admin', 'superAdmin']);
+    }
+    
+    // Validate file size (in bytes)
+    function isValidSize(maxSize) {
+      return request.resource.size <= maxSize;
+    }
+    
+    // Common file types
+    function isImage() {
+      return request.resource.contentType.matches('image/.*');
+    }
+    
+    function isPDF() {
+      return request.resource.contentType == 'application/pdf';
+    }
+    
+    function isDocument() {
+      return request.resource.contentType in [
+        'application/pdf',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/vnd.ms-powerpoint',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'text/plain'
+      ];
+    }
+    
+    // ============================================
+    // USER AVATARS
+    // Path: /avatars/{schoolId}/{fileName}
+    // Path: /avatars/{userId}/{fileName} (legacy)
+    // ============================================
+    
+    match /avatars/{schoolId}/{fileName} {
+      // Read: Anyone authenticated can view avatars
+      allow read: if isAuthenticated();
+      
+      // Write: Admins and reg operators can upload avatars for their school
+      allow write: if hasAnyRole(['admin', 'regOperator'])
+                   && isImage()
+                   && isValidSize(5 * 1024 * 1024); // Max 5MB
+      
+      // Delete: Admins can delete
+      allow delete: if isAdmin();
+    }
+    
+    // Legacy path for user uploads
+    match /avatars/{userId}/{fileName} {
+      // Read: Anyone authenticated can view avatars
+      allow read: if isAuthenticated();
+      
+      // Write: Users can upload their own avatar, admins can upload any
+      allow write: if (isOwner(userId) || isAdmin())
+                   && isImage()
+                   && isValidSize(5 * 1024 * 1024); // Max 5MB
+      
+      // Delete: Users can delete their own, admins can delete any
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+    
+    // ============================================
+    // SCHOOL LOGOS (Super Admin uploads)
+    // Path: /schools/logos/{fileName}
+    // ============================================
+    
+    match /schools/logos/{fileName} {
+      // Read: Anyone can view (public - needed for login page)
+      allow read: if true;
+      
+      // Write: Only super admins can upload school logos
+      allow write: if request.auth.token.superAdmin == true
+                   && isImage()
+                   && isValidSize(10 * 1024 * 1024); // Max 10MB
+      
+      // Delete: Only super admins can delete
+      allow delete: if request.auth.token.superAdmin == true;
+    }
+    
+    // ============================================
+    // SCHOOL LOGOS AND BRANDING (per school)
+    // Path: /schools/{schoolId}/branding/{fileName}
+    // ============================================
+    
+    match /schools/{schoolId}/branding/{fileName} {
+      // Read: Anyone can view (public)
+      allow read: if true;
+      
+      // Write: Only admins of the school can upload
+      allow write: if isAdmin()
+                   && isImage()
+                   && isValidSize(10 * 1024 * 1024); // Max 10MB
+      
+      // Delete: Only admins can delete
+      allow delete: if isAdmin();
+    }
+    
+    // ============================================
+    // SCHOOL BRANDING (Super Admin Customizer)
+    // Path: /school_branding/{schoolId}/{type}/{fileName}
+    // Types: logo, slideshow
+    // ============================================
+    
+    match /school_branding/{schoolId}/{allPaths=**} {
+      // Read: Anyone can view (public - needed for login pages)
+      allow read: if true;
+      
+      // Write: Super admins can upload, or school admins for their school
+      allow write: if (request.auth.token.superAdmin == true || isAdmin())
+                   && isImage()
+                   && isValidSize(10 * 1024 * 1024); // Max 10MB
+      
+      // Delete: Super admins or school admins
+      allow delete: if request.auth.token.superAdmin == true || isAdmin();
+    }
+    
+    // ============================================
+    // ASSIGNMENT SUBMISSIONS
+    // Path: /assignments/{schoolId}/{assignmentId}/{studentId}/{fileName}
+    // ============================================
+    
+    match /assignments/{schoolId}/{assignmentId}/{studentId}/{fileName} {
+      // Read: Student who submitted, teachers, and admins can view
+      allow read: if isOwner(studentId)
+                  || hasAnyRole(['teacher', 'admin']);
+      
+      // Write: Only the student can upload their submission
+      allow write: if hasRole('student')
+                   && isOwner(studentId)
+                   && (isDocument() || isImage())
+                   && isValidSize(50 * 1024 * 1024); // Max 50MB
+      
+      // Delete: Student before grading, or admins
+      allow delete: if isOwner(studentId) || isAdmin();
+    }
+    
+    // ============================================
+    // ASSIGNMENT RESOURCES (Teacher uploads)
+    // Path: /assignment_resources/{schoolId}/{assignmentId}/{fileName}
+    // ============================================
+    
+    match /assignment_resources/{schoolId}/{assignmentId}/{fileName} {
+      // Read: All authenticated users in the school can view
+      allow read: if isAuthenticated();
+      
+      // Write: Only teachers and admins can upload
+      allow write: if hasAnyRole(['teacher', 'admin'])
+                   && (isDocument() || isImage())
+                   && isValidSize(100 * 1024 * 1024); // Max 100MB
+      
+      // Delete: Teacher who uploaded or admins
+      allow delete: if hasAnyRole(['teacher', 'admin']);
+    }
+    
+    // ============================================
+    // LIBRARY RESOURCES
+    // Path: /library/{fileName} (simplified for all library uploads)
+    // ============================================
+    
+    match /library/{fileName} {
+      // Read: All authenticated users can view library resources
+      allow read: if isAuthenticated();
+      
+      // Write: Admins can upload any document, image, video, or audio
+      allow write: if isAdmin()
+                   && isValidSize(100 * 1024 * 1024); // Max 100MB
+      
+      // Delete: Only admins can delete
+      allow delete: if isAdmin();
+    }
+    
+    // ============================================
+    // GRADE SHEETS (Scanned/Uploaded)
+    // Path: /grade_sheets/{schoolId}/{termId}/{fileName}
+    // ============================================
+    
+    match /grade_sheets/{schoolId}/{termId}/{fileName} {
+      // Read: Teachers and admins can view
+      allow read: if hasAnyRole(['teacher', 'admin']);
+      
+      // Write: Only teachers and admins can upload
+      allow write: if hasAnyRole(['teacher', 'admin'])
+                   && (isImage() || isPDF())
+                   && isValidSize(50 * 1024 * 1024); // Max 50MB
+      
+      // Delete: Only admins
+      allow delete: if isAdmin();
+    }
+    
+    // ============================================
+    // STUDENT DOCUMENTS (ID cards, certificates, etc.)
+    // Path: /student_documents/{schoolId}/{studentId}/{fileName}
+    // ============================================
+    
+    match /student_documents/{schoolId}/{studentId}/{fileName} {
+      // Read: Student themselves, parents, and admins
+      allow read: if isOwner(studentId)
+                  || hasRole('parent')
+                  || hasAnyRole(['admin', 'regOperator']);
+      
+      // Write: Student, admins, and registration operators
+      allow write: if (isOwner(studentId) || hasAnyRole(['admin', 'regOperator']))
+                   && (isDocument() || isImage())
+                   && isValidSize(20 * 1024 * 1024); // Max 20MB
+      
+      // Delete: Only admins and reg operators
+      allow delete: if hasAnyRole(['admin', 'regOperator']);
+    }
+    
+    // ============================================
+    // STAFF DOCUMENTS (Resumes, certificates, etc.)
+    // Path: /schools/{schoolId}/staff/{userId}/{documentType}/{fileName}
+    // ============================================
+    
+    match /schools/{schoolId}/staff/{userId}/{documentType}/{fileName} {
+      // Read: Staff member themselves, admins, and registration operators
+      allow read: if isOwner(userId)
+                  || hasAnyRole(['admin', 'regOperator']);
+      
+      // Write: Staff member, admins, and registration operators
+      allow write: if (isOwner(userId) || hasAnyRole(['admin', 'regOperator']))
+                   && (isDocument() || isImage())
+                   && isValidSize(20 * 1024 * 1024); // Max 20MB
+      
+      // Delete: Only admins and reg operators
+      allow delete: if hasAnyRole(['admin', 'regOperator']);
+    }
+    
+    // ============================================
+    // GENERAL DOCUMENTS (Unified path for all document types)
+    // Path: /schools/{schoolId}/{userType}/{userId}/{documentType}/{timestamp}_{fileName}
+    // ============================================
+    
+    match /schools/{schoolId}/{userType}/{userId}/{documentType}/{fileName} {
+      // Read: Document owner, admins, registration operators, and parents
+      allow read: if isOwner(userId)
+                  || hasAnyRole(['admin', 'regOperator', 'parent']);
+      
+      // Write: Admins and registration operators can upload any document
+      allow write: if hasAnyRole(['admin', 'regOperator'])
+                   && (isDocument() || isImage())
+                   && isValidSize(20 * 1024 * 1024); // Max 20MB
+      
+      // Delete: Only admins and registration operators
+      allow delete: if hasAnyRole(['admin', 'regOperator']);
+    }
+    
+    // ============================================
+    // SCHOOL DOCUMENTS (Policies, forms, etc.)
+    // Path: /school_documents/{schoolId}/{category}/{fileName}
+    // ============================================
+    
+    match /school_documents/{schoolId}/{category}/{fileName} {
+      // Read: All authenticated users in the school
+      allow read: if isAuthenticated();
+      
+      // Write: Only admins
+      allow write: if isAdmin()
+                   && (isDocument() || isPDF())
+                   && isValidSize(100 * 1024 * 1024); // Max 100MB
+      
+      // Delete: Only admins
+      allow delete: if isAdmin();
+    }
+    
+    // ============================================
+    // ABOUT SCHOOL FILES (Fees schedules, sports info, etc.)
+    // Path: /about_school/{schoolId}/{sectionId}/{fileName}
+    // ============================================
+    
+    match /about_school/{schoolId}/{sectionId}/{fileName} {
+      // Read: All authenticated users can view About School files
+      allow read: if isAuthenticated();
+      
+      // Write: Only admins
+      allow write: if isAdmin()
+                   && (isDocument() || isPDF() || isImage())
+                   && isValidSize(100 * 1024 * 1024); // Max 100MB
+      
+      // Delete: Only admins
+      allow delete: if isAdmin();
+    }
+    
+    // ============================================
+    // ANNOUNCEMENTS ATTACHMENTS
+    // Path: /announcements/{schoolId}/{announcementId}/{fileName}
+    // ============================================
+    
+    match /announcements/{schoolId}/{announcementId}/{fileName} {
+      // Read: All authenticated users in school
+      allow read: if isAuthenticated();
+      
+      // Write: Only admins
+      allow write: if isAdmin()
+                   && (isDocument() || isImage() || isPDF())
+                   && isValidSize(50 * 1024 * 1024); // Max 50MB
+      
+      // Delete: Only admins
+      allow delete: if isAdmin();
+    }
+    
+    // ============================================
+    // PAYMENT RECEIPTS
+    // Path: /receipts/{schoolId}/{paymentId}/{fileName}
+    // ============================================
+    
+    match /receipts/{schoolId}/{paymentId}/{fileName} {
+      // Read: Student, parent, admins, registration operators
+      allow read: if hasAnyRole(['student', 'parent', 'admin', 'regOperator']);
+      
+      // Write: Admins and registration operators
+      allow write: if hasAnyRole(['admin', 'regOperator'])
+                   && (isPDF() || isImage())
+                   && isValidSize(10 * 1024 * 1024); // Max 10MB
+      
+      // Delete: Only admins
+      allow delete: if isAdmin();
+    }
+    
+    // ============================================
+    // TEMPORARY UPLOADS
+    // Path: /temp/{userId}/{fileName}
+    // ============================================
+    
+    match /temp/{userId}/{fileName} {
+      // Read: Only the user who uploaded
+      allow read: if isOwner(userId);
+      
+      // Write: Users can upload to their temp folder
+      allow write: if isOwner(userId)
+                   && isValidSize(100 * 1024 * 1024); // Max 100MB
+      
+      // Delete: User or admin
+      allow delete: if isOwner(userId) || isAdmin();
+      
+      // Note: Implement Cloud Function to auto-delete files older than 24 hours
+    }
+    
+    // ============================================
+    // TEMPLATE PREVIEWS
+    // Path: /templates/{schoolId}/{templateId}/{fileName}
+    // ============================================
+    
+    match /templates/{schoolId}/{templateId}/{fileName} {
+      // Read: All authenticated users in school can view template previews
+      allow read: if isAuthenticated();
+      
+      // Write: Only admins can upload template preview images
+      allow write: if isAdmin()
+                   && isImage()
+                   && isValidSize(10 * 1024 * 1024); // Max 10MB
+      
+      // Delete: Only admins can delete
+      allow delete: if isAdmin();
+    }
+    
+    // ============================================
+    // ELECTION CANDIDATE PHOTOS (Legacy)
+    // Path: /election-photos/{fileName}
+    // ============================================
+    
+    match /election-photos/{fileName} {
+      // Read: All authenticated users can view candidate photos
+      allow read: if isAuthenticated();
+      
+      // Write: Only admins can upload candidate photos
+      allow write: if isAdmin()
+                   && isImage()
+                   && isValidSize(5 * 1024 * 1024); // Max 5MB
+      
+      // Delete: Only admins can delete
+      allow delete: if isAdmin();
+    }
+    
+    // ============================================
+    // ELECTIONS - PARTY LOGOS AND CANDIDATE PHOTOS
+    // Path: /elections/{electionId}/parties/{fileName}
+    // Path: /elections/{electionId}/candidates/{fileName}
+    // ============================================
+    
+    match /elections/{electionId}/{path=**} {
+      // Read: All authenticated users can view election files
+      allow read: if isAuthenticated();
+      
+      // Write: Only admins can upload election-related images
+      allow write: if isAdmin()
+                   && isImage()
+                   && isValidSize(10 * 1024 * 1024); // Max 10MB
+      
+      // Delete: Only admins can delete
+      allow delete: if isAdmin();
+    }
+    
+    // ============================================
+    // TEST UPLOADS (Development Only)
+    // Path: /test/{document=**}
+    // ============================================
+    
+    match /test/{document=**} {
+      // Allow all operations for testing (REMOVE IN PRODUCTION!)
+      allow read, write, delete: if isAuthenticated();
+    }
+    
+    // ============================================
+    // CONNECT MESSAGING - FILE UPLOADS
+    // Path: /connect/{conversationId}/{senderId}/{fileName}
+    // ============================================
+    
+    match /connect/{conversationId}/{senderId}/{fileName} {
+      // Read: All authenticated users can read files
+      // (App-level: Only conversation participants should access)
+      allow read: if isAuthenticated();
+      
+      // Write: Users can upload files to their own messages
+      allow write: if isOwner(senderId)
+                   && (isImage() || isDocument())
+                   && isValidSize(10 * 1024 * 1024); // Max 10MB
+      
+      // Delete: Users can delete their own uploaded files, or admins
+      allow delete: if isOwner(senderId) || isAdmin();
+    }
+    
+    // ============================================
+    // ARCHIVED REPORT CARDS (PROMOTION SYSTEM)
+    // Path: /reportCards/archives/{schoolId}/{studentId}/{fileName}
+    // ============================================
+    
+    match /reportCards/archives/{schoolId}/{studentId}/{fileName} {
+      // Read: Students can read their own archived report cards, admins can read all
+      allow read: if isAuthenticated() && (
+                     isOwner(studentId) ||
+                     hasRole('parent') ||
+                     hasAnyRole(['admin', 'superAdmin']));
+      
+      // Write: Only admins can upload archived report card PDFs during promotion
+      allow write: if hasAnyRole(['admin', 'superAdmin'])
+                   && isPDF()
+                   && isValidSize(20 * 1024 * 1024); // Max 20MB
+      
+      // Delete: Archived report cards are immutable (cannot be deleted)
+      allow delete: if false;
+    }
+    
+    // ============================================
+    // SOCIAL FEED - POST MEDIA
+    // Path: /posts/images/{fileName}
+    // Path: /posts/videos/{fileName}
+    // Path: /posts/documents/{fileName}
+    // ============================================
+    
+    match /posts/{mediaType}/{fileName} {
+      // Read: Public access (allows non-authenticated users to view feed)
+      allow read: if true;
+      
+      // Write: Only admins and superAdmins can upload post media
+      allow write: if isAuthenticated() 
+                   && hasAnyRole(['admin', 'superAdmin'])
+                   && (
+                     (mediaType == 'images' && isImage() && isValidSize(10 * 1024 * 1024)) || // Max 10MB for images
+                     (mediaType == 'videos' && isValidSize(100 * 1024 * 1024)) || // Max 100MB for videos
+                     (mediaType == 'documents' && isDocument() && isValidSize(20 * 1024 * 1024)) // Max 20MB for docs
+                   );
+      
+      // Delete: Only admins can delete post media
+      allow delete: if isAuthenticated() && hasAnyRole(['admin', 'superAdmin']);
+    }
+    
+    // ============================================
+    // SOCIAL FEED - STORIES
+    // Path: /stories/{fileName}
+    // ============================================
+    
+    match /stories/{fileName} {
+      // Read: Public access (allows non-authenticated users to view stories)
+      allow read: if true;
+      
+      // Write: Only admins and superAdmins can upload stories
+      allow write: if isAuthenticated() 
+                   && hasAnyRole(['admin', 'superAdmin'])
+                   && (isImage() || request.resource.contentType.matches('video/.*'))
+                   && isValidSize(50 * 1024 * 1024); // Max 50MB
+      
+      // Delete: Only admins can delete stories (auto-expire after 24h via app logic)
+      allow delete: if isAuthenticated() && hasAnyRole(['admin', 'superAdmin']);
+    }
+    
+    // ============================================
+    // DEFAULT DENY ALL OTHER PATHS
+    // ============================================
+    
+    // Deny access to any path not explicitly defined above
+    match /{allPaths=**} {
+      allow read, write, delete: if false;
+    }
+  }
+}

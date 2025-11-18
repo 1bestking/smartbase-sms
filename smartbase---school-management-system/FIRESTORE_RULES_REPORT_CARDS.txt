@@ -1,0 +1,54 @@
+// Add these rules to your Firestore Security Rules
+// Firebase Console → Firestore Database → Rules
+
+// ============================================
+// REPORT CARD SYSTEM SECURITY RULES
+// ============================================
+
+// 1. Report Card Assignments (Admin Only)
+match /reportCardAssignments/{schoolId} {
+  allow read: if request.auth != null && 
+              (get(/databases/$(database)/documents/schools/$(schoolId)/users/$(request.auth.uid)).data.role in ['admin', 'superAdmin']);
+  
+  allow write: if request.auth != null && 
+               (get(/databases/$(database)/documents/schools/$(schoolId)/users/$(request.auth.uid)).data.role in ['admin', 'superAdmin']);
+}
+
+// 2. Student Report Cards
+match /studentReportCards/{docId} {
+  // Extract schoolId and studentId from document ID format: {schoolId}_{studentId}
+  function getSchoolId() {
+    return docId.split('_')[0];
+  }
+  
+  function getStudentId() {
+    return docId.split('_')[1];
+  }
+  
+  function getUserRole() {
+    return get(/databases/$(database)/documents/schools/$(getSchoolId())/users/$(request.auth.uid)).data.role;
+  }
+  
+  // Students can read their own report card
+  allow read: if request.auth != null && (
+    getStudentId() == request.auth.uid ||
+    getUserRole() in ['admin', 'teacher', 'superAdmin', 'parent']
+  );
+  
+  // Only admins and teachers can write (publish grades)
+  allow write: if request.auth != null && 
+               getUserRole() in ['admin', 'teacher', 'superAdmin'];
+}
+
+// ============================================
+// HOW TO APPLY THESE RULES:
+// ============================================
+// 1. Go to Firebase Console
+// 2. Select your project
+// 3. Navigate to Firestore Database
+// 4. Click on "Rules" tab
+// 5. Add the above rules to your existing rules
+// 6. Click "Publish"
+//
+// IMPORTANT: These rules should be added to your existing
+// Firestore rules file, not replace them entirely.

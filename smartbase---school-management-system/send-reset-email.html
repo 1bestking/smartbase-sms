@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Password Reset</title>
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
+    import { getAuth, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyAxufDhO2SRElEurlyJtVRVvTvepYuVYEo",
+      authDomain: "smartbase-68d40.firebaseapp.com",
+      projectId: "smartbase-68d40"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+
+    async function sendReset() {
+      try {
+        await sendPasswordResetEmail(auth, 'kings@school.com');
+        document.getElementById('result').innerHTML = `
+          <div style="background: #10b981; color: white; padding: 20px; border-radius: 8px;">
+            ✅ Password reset email sent to kings@school.com!<br><br>
+            Check your email inbox and click the reset link.
+          </div>
+        `;
+      } catch (error) {
+        document.getElementById('result').innerHTML = `
+          <div style="background: #ef4444; color: white; padding: 20px; border-radius: 8px;">
+            ❌ Error: ${error.message}
+          </div>
+        `;
+      }
+    }
+
+    window.sendReset = sendReset;
+  </script>
+  <style>
+    body {
+      font-family: system-ui;
+      max-width: 600px;
+      margin: 50px auto;
+      padding: 20px;
+    }
+    button {
+      background: #4f46e5;
+      color: white;
+      border: none;
+      padding: 12px 24px;
+      font-size: 16px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #4338ca;
+    }
+  </style>
+</head>
+<body>
+  <h1>🔐 Reset Password</h1>
+  <p>Click the button below to send a password reset email to <strong>kings@school.com</strong></p>
+  <button onclick="sendReset()">Send Password Reset Email</button>
+  <div id="result" style="margin-top: 20px;"></div>
+</body>
+</html>

@@ -1,0 +1,73 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper function to check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Helper function to get user's role from custom claims
+    function getRole() {
+      return request.auth.token.role;
+    }
+    
+    // Helper function to get user's schoolId from custom claims
+    function getSchoolId() {
+      return request.auth.token.schoolId;
+    }
+    
+    // Helper function to check if user is admin, superAdmin, or regOperator
+    function isAdminOrOperator() {
+      return isAuthenticated() && (
+        getRole() == 'admin' || 
+        getRole() == 'superAdmin' || 
+        getRole() == 'regOperator'
+      );
+    }
+    
+    // Helper function to check if user is a student
+    function isStudent() {
+      return isAuthenticated() && getRole() == 'student';
+    }
+    
+    // Payments Collection Rules
+    match /payments/{paymentId} {
+      // Allow read if:
+      // - User is admin/superAdmin/regOperator in the same school
+      // - User is a student viewing their own payments
+      allow read: if isAuthenticated() && (
+        (isAdminOrOperator() && resource.data.schoolId == getSchoolId()) ||
+        (isStudent() && resource.data.studentId == request.auth.uid && resource.data.schoolId == getSchoolId())
+      );
+      
+      // Allow create if user is admin/superAdmin/regOperator in the same school
+      allow create: if isAdminOrOperator() && 
+        request.resource.data.schoolId == getSchoolId();
+      
+      // Allow update if user is admin/superAdmin/regOperator in the same school
+      allow update: if isAdminOrOperator() && 
+        resource.data.schoolId == getSchoolId() &&
+        request.resource.data.schoolId == getSchoolId();
+      
+      // Allow delete if user is admin/superAdmin in the same school
+      allow delete: if isAuthenticated() && 
+        (getRole() == 'admin' || getRole() == 'superAdmin') &&
+        resource.data.schoolId == getSchoolId();
+    }
+    
+    // Fee Definitions Collection Rules
+    match /feeDefinitions/{feeId} {
+      // Allow read if user is authenticated and in the same school
+      allow read: if isAuthenticated() && 
+        resource.data.schoolId == getSchoolId();
+      
+      // Allow create/update/delete if user is admin/superAdmin/regOperator in the same school
+      allow create, update: if isAdminOrOperator() && 
+        request.resource.data.schoolId == getSchoolId();
+      
+      allow delete: if isAdminOrOperator() && 
+        resource.data.schoolId == getSchoolId();
+    }
+  }
+}

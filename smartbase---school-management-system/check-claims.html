@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Check Firebase Custom Claims</title>
+    <style>
+        body {
+            font-family: monospace;
+            padding: 20px;
+            background: #1e1e1e;
+            color: #d4d4d4;
+        }
+        .result {
+            background: #252526;
+            padding: 20px;
+            border-radius: 5px;
+            margin-top: 20px;
+        }
+        .success { color: #4ec9b0; }
+        .error { color: #f48771; }
+        .warning { color: #dcdcaa; }
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            background: #0e639c;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            margin: 5px;
+        }
+        button:hover {
+            background: #1177bb;
+        }
+        pre {
+            background: #1e1e1e;
+            padding: 10px;
+            border-radius: 4px;
+            overflow-x: auto;
+        }
+    </style>
+</head>
+<body>
+    <h1>Firebase Custom Claims Checker</h1>
+    <p>This page will show your current Firebase Auth custom claims.</p>
+    
+    <button onclick="checkClaims()">Check My Claims</button>
+    <button onclick="forceRefreshToken()">Force Refresh Token</button>
+    <button onclick="signOutAndClear()">Sign Out & Clear Cache</button>
+    
+    <div id="result" class="result"></div>
+
+    <script type="module">
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js';
+        import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyDhb4G15xFRWbY2VVmFOinlPwI3Rk9b6x8",
+            authDomain: "smartbase-68d40.firebaseapp.com",
+            projectId: "smartbase-68d40",
+            storageBucket: "smartbase-68d40.firebasestorage.app",
+            messagingSenderId: "1069630881856",
+            appId: "1:1069630881856:web:f13c7e4c3d39ef22a89c1c",
+            measurementId: "G-CL9BT4B4H0"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        
+        window.auth = auth;
+
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                document.getElementById('result').innerHTML = `
+                    <p class="success">✅ Signed in as: ${user.email}</p>
+                    <p>UID: ${user.uid}</p>
+                    <p class="warning">⏳ Loading claims...</p>
+                `;
+                checkClaims();
+            } else {
+                document.getElementById('result').innerHTML = `
+                    <p class="error">❌ Not signed in</p>
+                    <p>Please sign in to your main app first, then return here.</p>
+                `;
+            }
+        });
+
+        window.checkClaims = async function() {
+            const resultDiv = document.getElementById('result');
+            
+            if (!auth.currentUser) {
+                resultDiv.innerHTML = '<p class="error">❌ Not signed in</p>';
+                return;
+            }
+
+            try {
+                const idTokenResult = await auth.currentUser.getIdTokenResult();
+                
+                const hasSuperAdmin = idTokenResult.claims.superAdmin === true;
+                const hasRole = idTokenResult.claims.role === 'superAdmin';
+                
+                let html = `
+                    <p class="success">✅ User: ${auth.currentUser.email}</p>
+                    <p>UID: ${auth.currentUser.uid}</p>
+                    <hr>
+                    <h3>Custom Claims:</h3>
+                    <pre>${JSON.stringify(idTokenResult.claims, null, 2)}</pre>
+                    <hr>
+                    <h3>Analysis:</h3>
+                `;
+                
+                if (hasSuperAdmin && hasRole) {
+                    html += '<p class="success">✅ SuperAdmin claim: TRUE</p>';
+                    html += '<p class="success">✅ Role: superAdmin</p>';
+                    html += '<p class="success">🎉 Everything looks correct!</p>';
+                    html += '<p class="warning">⚠️ If you still see permission errors, try "Force Refresh Token"</p>';
+                } else {
+                    html += '<p class="error">❌ SuperAdmin claim: ' + (hasSuperAdmin ? 'TRUE' : 'FALSE or missing') + '</p>';
+                    html += '<p class="error">❌ Role: ' + (idTokenResult.claims.role || 'not set') + '</p>';
+                    html += '<p class="error">🚨 Custom claims are NOT set correctly!</p>';
+                    html += '<p>Click "Force Refresh Token" to get fresh claims from server.</p>';
+                }
+                
+                html += `<p style="margin-top: 20px;">Token issued at: ${new Date(idTokenResult.issuedAtTime).toLocaleString()}</p>`;
+                
+                resultDiv.innerHTML = html;
+                
+            } catch (error) {
+                resultDiv.innerHTML = `<p class="error">❌ Error: ${error.message}</p>`;
+            }
+        };
+
+        window.forceRefreshToken = async function() {
+            const resultDiv = document.getElementById('result');
+            
+            if (!auth.currentUser) {
+                resultDiv.innerHTML = '<p class="error">❌ Not signed in</p>';
+                return;
+            }
+
+            try {
+                resultDiv.innerHTML = '<p class="warning">⏳ Forcing token refresh...</p>';
+                
+                // Force refresh the token
+                await auth.currentUser.getIdToken(true);
+                
+                resultDiv.innerHTML = '<p class="success">✅ Token refreshed! Checking claims...</p>';
+                
+                // Wait a moment then check claims
+                setTimeout(checkClaims, 1000);
+                
+            } catch (error) {
+                resultDiv.innerHTML = `<p class="error">❌ Error refreshing token: ${error.message}</p>`;
+            }
+        };
+
+        window.signOutAndClear = async function() {
+            const resultDiv = document.getElementById('result');
+            
+            if (!auth.currentUser) {
+                resultDiv.innerHTML = '<p class="error">❌ Not signed in</p>';
+                return;
+            }
+
+            try {
+                resultDiv.innerHTML = '<p class="warning">⏳ Signing out and clearing cache...</p>';
+                
+                await auth.signOut();
+                localStorage.clear();
+                sessionStorage.clear();
+                
+                resultDiv.innerHTML = `
+                    <p class="success">✅ Signed out and cache cleared!</p>
+                    <p>Now go back to your main app and sign in again.</p>
+                    <p>Your superAdmin claims should work after re-signing in.</p>
+                `;
+                
+            } catch (error) {
+                resultDiv.innerHTML = `<p class="error">❌ Error: ${error.message}</p>`;
+            }
+        };
+    </script>
+</body>
+</html>

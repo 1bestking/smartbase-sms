@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OCR Extraction Test</title>
+    <script src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+        }
+        .upload-area {
+            border: 2px dashed #4CAF50;
+            padding: 40px;
+            text-align: center;
+            border-radius: 8px;
+            margin: 20px 0;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        .upload-area:hover {
+            background: #f0f8f0;
+            border-color: #45a049;
+        }
+        .preview {
+            margin: 20px 0;
+            max-width: 100%;
+        }
+        .preview img {
+            max-width: 100%;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+        .progress {
+            background: #f0f0f0;
+            border-radius: 4px;
+            overflow: hidden;
+            margin: 20px 0;
+            display: none;
+        }
+        .progress-bar {
+            height: 30px;
+            background: linear-gradient(to right, #4CAF50, #45a049);
+            width: 0%;
+            transition: width 0.3s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: bold;
+        }
+        .results {
+            margin: 20px 0;
+        }
+        .element-box {
+            border: 1px solid #ddd;
+            padding: 10px;
+            margin: 5px 0;
+            border-radius: 4px;
+            background: #fafafa;
+        }
+        .element-box.text {
+            border-left: 4px solid #2196F3;
+        }
+        .element-box.table {
+            border-left: 4px solid #FF9800;
+        }
+        .element-box.image {
+            border-left: 4px solid #9C27B0;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin: 20px 0;
+        }
+        .stat-card {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .stat-card h3 {
+            margin: 0 0 10px 0;
+            font-size: 2em;
+        }
+        .stat-card p {
+            margin: 0;
+            opacity: 0.9;
+        }
+        button {
+            background: #4CAF50;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 16px;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .log {
+            background: #1e1e1e;
+            color: #d4d4d4;
+            padding: 15px;
+            border-radius: 4px;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            max-height: 400px;
+            overflow-y: auto;
+            margin: 20px 0;
+        }
+        .log-entry {
+            margin: 2px 0;
+            padding: 2px 0;
+            border-bottom: 1px solid #333;
+        }
+        .log-entry.success { color: #4CAF50; }
+        .log-entry.error { color: #f44336; }
+        .log-entry.info { color: #2196F3; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔍 AI Designer - OCR Extraction Test</h1>
+        <p>Test the OCR and element extraction functionality independently. Upload an image with text, tables, or other content to see how it's extracted.</p>
+        
+        <div class="upload-area" onclick="document.getElementById('fileInput').click()">
+            <h2>📁 Click to Upload Image or PDF</h2>
+            <p>Supports: JPG, PNG, PDF</p>
+            <input type="file" id="fileInput" accept="image/*,.pdf" style="display: none;">
+        </div>
+
+        <div class="preview" id="preview"></div>
+
+        <div class="progress" id="progress">
+            <div class="progress-bar" id="progressBar">0%</div>
+        </div>
+
+        <button id="processBtn" onclick="processImage()" disabled>🚀 Process with AI</button>
+
+        <div class="stats" id="stats" style="display: none;">
+            <div class="stat-card">
+                <h3 id="textCount">0</h3>
+                <p>Text Elements</p>
+            </div>
+            <div class="stat-card">
+                <h3 id="tableCount">0</h3>
+                <p>Tables</p>
+            </div>
+            <div class="stat-card">
+                <h3 id="imageCount">0</h3>
+                <p>Images</p>
+            </div>
+            <div class="stat-card">
+                <h3 id="totalCount">0</h3>
+                <p>Total Elements</p>
+            </div>
+        </div>
+
+        <div class="log" id="log">
+            <div class="log-entry info">Ready to process images...</div>
+        </div>
+
+        <div class="results" id="results"></div>
+    </div>
+
+    <script>
+        let currentImage = null;
+
+        // File upload handler
+        document.getElementById('fileInput').addEventListener('change', async function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            addLog('Loading file: ' + file.name, 'info');
+
+            const reader = new FileReader();
+            reader.onload = async function(event) {
+                currentImage = event.target.result;
+                document.getElementById('preview').innerHTML = `
+                    <img src="${currentImage}" alt="Preview">
+                `;
+                document.getElementById('processBtn').disabled = false;
+                addLog('File loaded successfully', 'success');
+            };
+            reader.readAsDataURL(file);
+        });
+
+        async function processImage() {
+            if (!currentImage) return;
+
+            const progressEl = document.getElementById('progress');
+            const progressBar = document.getElementById('progressBar');
+            const resultsEl = document.getElementById('results');
+            
+            progressEl.style.display = 'block';
+            resultsEl.innerHTML = '';
+            document.getElementById('stats').style.display = 'none';
+            
+            try {
+                addLog('Starting OCR extraction...', 'info');
+                updateProgress(10, 'Loading Tesseract...');
+
+                // Perform OCR
+                const { data: { words } } = await Tesseract.recognize(
+                    currentImage,
+                    'eng',
+                    {
+                        logger: m => {
+                            if (m.status === 'recognizing text') {
+                                const progress = 10 + Math.floor(m.progress * 70);
+                                updateProgress(progress, 'Extracting text...');
+                            }
+                        }
+                    }
+                );
+
+                addLog(`OCR complete: ${words.length} words found`, 'success');
+                updateProgress(80, 'Processing elements...');
+
+                // Process extracted words
+                const textWords = [];
+                words.forEach((word, i) => {
+                    if (!word || !word.text || !word.text.trim() || !word.bbox) return;
+                    
+                    const bbox = word.bbox;
+                    if (bbox.x0 == null || bbox.y0 == null || bbox.x1 == null || bbox.y1 == null) return;
+                    
+                    textWords.push({
+                        content: word.text,
+                        x: bbox.x0,
+                        y: bbox.y0,
+                        width: bbox.x1 - bbox.x0,
+                        height: bbox.y1 - bbox.y0,
+                        fontSize: (bbox.y1 - bbox.y0) * 0.85,
+                    });
+                });
+
+                addLog(`Processed ${textWords.length} text elements`, 'success');
+
+                // Detect tables (simplified)
+                updateProgress(90, 'Detecting tables...');
+                const tables = detectTables(textWords);
+                addLog(`Detected ${tables.length} tables`, 'success');
+
+                // Mark words used in tables
+                const usedIndices = new Set();
+                tables.forEach(table => {
+                    table.wordIndices.forEach(idx => usedIndices.add(idx));
+                });
+
+                // Count individual text elements (not in tables)
+                const individualText = textWords.filter((_, i) => !usedIndices.has(i));
+                
+                updateProgress(100, 'Complete!');
+
+                // Display results
+                displayResults(individualText, tables, []);
+
+                addLog('Processing complete!', 'success');
+
+            } catch (error) {
+                addLog('Error: ' + error.message, 'error');
+                console.error(error);
+            }
+        }
+
+        function detectTables(words) {
+            if (words.length === 0) return [];
+            
+            const tables = [];
+            const ALIGNMENT_THRESHOLD = 5;
+            const MIN_ROWS = 2;
+            const MIN_COLS = 2;
+            
+            // Group by rows
+            const rows = [];
+            const sortedByY = [...words].sort((a, b) => a.y - b.y);
+            
+            sortedByY.forEach(word => {
+                const existingRow = rows.find(row => 
+                    Math.abs(row.y - word.y) < ALIGNMENT_THRESHOLD
+                );
+                
+                if (existingRow) {
+                    existingRow.words.push(word);
+                } else {
+                    rows.push({ y: word.y, words: [word] });
+                }
+            });
+            
+            rows.forEach(row => row.words.sort((a, b) => a.x - b.x));
+            
+            // Find table regions
+            let currentTable = null;
+            
+            rows.forEach((row, rowIndex) => {
+                const hasMultipleCols = row.words.length >= MIN_COLS;
+                
+                if (hasMultipleCols) {
+                    if (!currentTable) {
+                        currentTable = { rows: [row], startRow: rowIndex };
+                    } else {
+                        currentTable.rows.push(row);
+                    }
+                } else {
+                    if (currentTable && currentTable.rows.length >= MIN_ROWS) {
+                        tables.push(buildTable(currentTable, words));
+                    }
+                    currentTable = null;
+                }
+            });
+            
+            if (currentTable && currentTable.rows.length >= MIN_ROWS) {
+                tables.push(buildTable(currentTable, words));
+            }
+            
+            return tables;
+        }
+
+        function buildTable(tableData, allWords) {
+            const rows = tableData.rows;
+            const maxCols = Math.max(...rows.map(r => r.words.length));
+            
+            const data = rows.map(row => {
+                const cells = [];
+                for (let i = 0; i < maxCols; i++) {
+                    cells.push({ content: row.words[i]?.content || '' });
+                }
+                return cells;
+            });
+            
+            const allTableWords = rows.flatMap(r => r.words);
+            const wordIndices = allTableWords.map(w => allWords.indexOf(w));
+            
+            return {
+                rows: rows.length,
+                cols: maxCols,
+                data,
+                wordIndices,
+            };
+        }
+
+        function displayResults(textElements, tables, images) {
+            const resultsEl = document.getElementById('results');
+            
+            // Update stats
+            document.getElementById('stats').style.display = 'grid';
+            document.getElementById('textCount').textContent = textElements.length;
+            document.getElementById('tableCount').textContent = tables.length;
+            document.getElementById('imageCount').textContent = images.length;
+            document.getElementById('totalCount').textContent = textElements.length + tables.length + images.length + 1; // +1 for background
+            
+            // Display elements
+            let html = '<h2>Extracted Elements</h2>';
+            
+            // Background
+            html += `<div class="element-box image">
+                <strong>Background Image</strong> (locked, 30% opacity)
+            </div>`;
+            
+            // Tables
+            tables.forEach((table, i) => {
+                html += `<div class="element-box table">
+                    <strong>Table ${i + 1}</strong>: ${table.rows} rows × ${table.cols} columns
+                    <pre style="margin: 10px 0; padding: 10px; background: white; border-radius: 4px; overflow-x: auto;">${JSON.stringify(table.data, null, 2)}</pre>
+                </div>`;
+            });
+            
+            // Text elements (show first 20)
+            const displayCount = Math.min(textElements.length, 20);
+            textElements.slice(0, displayCount).forEach((elem, i) => {
+                html += `<div class="element-box text">
+                    <strong>Text ${i + 1}</strong>: "${elem.content}" 
+                    <span style="color: #666; font-size: 12px;">
+                        (${Math.round(elem.x)}, ${Math.round(elem.y)}, ${Math.round(elem.width)}×${Math.round(elem.height)})
+                    </span>
+                </div>`;
+            });
+            
+            if (textElements.length > displayCount) {
+                html += `<div class="element-box text">
+                    <em>... and ${textElements.length - displayCount} more text elements</em>
+                </div>`;
+            }
+            
+            resultsEl.innerHTML = html;
+        }
+
+        function updateProgress(percent, message) {
+            const progressBar = document.getElementById('progressBar');
+            progressBar.style.width = percent + '%';
+            progressBar.textContent = `${percent}% - ${message}`;
+        }
+
+        function addLog(message, type = 'info') {
+            const logEl = document.getElementById('log');
+            const entry = document.createElement('div');
+            entry.className = `log-entry ${type}`;
+            entry.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+            logEl.appendChild(entry);
+            logEl.scrollTop = logEl.scrollHeight;
+        }
+    </script>
+</body>
+</html>

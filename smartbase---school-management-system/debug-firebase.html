@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Firebase Debug Tool</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 { color: #333; }
+        button {
+            background: #4F46E5;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 6px;
+            cursor: pointer;
+            margin: 10px 5px;
+            font-size: 14px;
+        }
+        button:hover { background: #4338CA; }
+        .success { color: #10b981; padding: 10px; background: #d1fae5; border-radius: 5px; margin: 10px 0; }
+        .error { color: #ef4444; padding: 10px; background: #fee2e2; border-radius: 5px; margin: 10px 0; }
+        .info { color: #3b82f6; padding: 10px; background: #dbeafe; border-radius: 5px; margin: 10px 0; }
+        input {
+            width: 100%;
+            padding: 10px;
+            margin: 10px 0;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        pre {
+            background: #f9fafb;
+            padding: 15px;
+            border-radius: 5px;
+            overflow-x: auto;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔥 Firebase Debug Tool</h1>
+        <div id="output"></div>
+        
+        <h3>Step 1: Clear Corrupted Cache</h3>
+        <button onclick="clearFirestoreCache()">Clear Firestore Cache</button>
+        
+        <h3>Step 2: Test Connection</h3>
+        <button onclick="testConnection()">Test Firebase Connection</button>
+        
+        <h3>Step 3: List Existing Users</h3>
+        <button onclick="listUsers()">List Firebase Auth Users (requires admin)</button>
+        
+        <h3>Step 4: Test Login</h3>
+        <input type="email" id="email" placeholder="Email" />
+        <input type="password" id="password" placeholder="Password" />
+        <button onclick="testLogin()">Test Login</button>
+        
+        <h3>Step 5: Create Test User (Optional)</h3>
+        <button onclick="showCreateUser()">Create Test User</button>
+        <div id="createUserForm" style="display:none;">
+            <input type="email" id="newEmail" placeholder="Email" />
+            <input type="password" id="newPassword" placeholder="Password (min 6 chars)" />
+            <button onclick="createTestUser()">Create User</button>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
+        import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
+        import { getFirestore, collection, getDocs, query, limit } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyAxufDhO2SRElEurlyJtVRVvTvepYuVYEo",
+            authDomain: "smartbase-68d40.firebaseapp.com",
+            projectId: "smartbase-68d40",
+            storageBucket: "smartbase-68d40.firebasestorage.app",
+            messagingSenderId: "244617536977",
+            appId: "1:244617536977:web:750440ccd419e365626cf0"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        function log(message, type = 'info') {
+            const output = document.getElementById('output');
+            const div = document.createElement('div');
+            div.className = type;
+            div.innerHTML = message;
+            output.appendChild(div);
+            console.log(message);
+        }
+
+        window.clearFirestoreCache = async function() {
+            try {
+                const databases = await indexedDB.databases();
+                let cleared = 0;
+                
+                for (const dbInfo of databases) {
+                    if (dbInfo.name && dbInfo.name.includes('firestore')) {
+                        await new Promise((resolve, reject) => {
+                            const request = indexedDB.deleteDatabase(dbInfo.name);
+                            request.onsuccess = () => {
+                                cleared++;
+                                resolve();
+                            };
+                            request.onerror = () => reject(request.error);
+                        });
+                    }
+                }
+                
+                log(`✅ Cleared ${cleared} Firestore cache databases. Please refresh the page.`, 'success');
+            } catch (err) {
+                log(`❌ Error: ${err.message}`, 'error');
+            }
+        };
+
+        window.testConnection = async function() {
+            try {
+                log('Testing Firebase connection...', 'info');
+                const schoolsRef = collection(db, 'schools');
+                const q = query(schoolsRef, limit(1));
+                const snapshot = await getDocs(q);
+                
+                if (snapshot.empty) {
+                    log('⚠️ Connection successful but no schools found in database', 'info');
+                } else {
+                    log(`✅ Connection successful! Found ${snapshot.size} school(s)`, 'success');
+                    snapshot.forEach(doc => {
+                        log(`School: ${doc.data().name || 'Unnamed'}`, 'info');
+                    });
+                }
+            } catch (err) {
+                log(`❌ Connection failed: ${err.message}`, 'error');
+            }
+        };
+
+        window.listUsers = function() {
+            log('⚠️ Listing users requires Firebase Admin SDK (backend). Check Firebase Console > Authentication instead.', 'info');
+            log('Go to: https://console.firebase.google.com/project/smartbase-68d40/authentication/users', 'info');
+        };
+
+        window.testLogin = async function() {
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+            
+            if (!email || !password) {
+                log('❌ Please enter email and password', 'error');
+                return;
+            }
+            
+            try {
+                log('Attempting login...', 'info');
+                const userCredential = await signInWithEmailAndPassword(auth, email, password);
+                const user = userCredential.user;
+                const token = await user.getIdTokenResult();
+                
+                log(`✅ Login successful!`, 'success');
+                log(`<pre>User ID: ${user.uid}
+Email: ${user.email}
+Email Verified: ${user.emailVerified}
+Role: ${token.claims.role || 'Not set'}
+School ID: ${token.claims.schoolId || 'Not set'}
+Super Admin: ${token.claims.superAdmin || false}</pre>`, 'success');
+            } catch (err) {
+                log(`❌ Login failed: ${err.code} - ${err.message}`, 'error');
+                if (err.code === 'auth/invalid-credential') {
+                    log('💡 This error means the email/password is incorrect or the user doesn\'t exist.', 'info');
+                }
+            }
+        };
+
+        window.showCreateUser = function() {
+            document.getElementById('createUserForm').style.display = 'block';
+        };
+
+        window.createTestUser = async function() {
+            const email = document.getElementById('newEmail').value;
+            const password = document.getElementById('newPassword').value;
+            
+            if (!email || !password) {
+                log('❌ Please enter email and password', 'error');
+                return;
+            }
+            
+            if (password.length < 6) {
+                log('❌ Password must be at least 6 characters', 'error');
+                return;
+            }
+            
+            try {
+                log('Creating user...', 'info');
+                const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+                log(`✅ User created successfully!`, 'success');
+                log(`User ID: ${userCredential.user.uid}`, 'success');
+                log(`⚠️ Note: User needs to be assigned a role and schoolId via backend/Firebase Admin`, 'info');
+            } catch (err) {
+                log(`❌ Failed to create user: ${err.code} - ${err.message}`, 'error');
+            }
+        };
+    </script>
+</body>
+</html>

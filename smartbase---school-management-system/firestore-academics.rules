@@ -1,0 +1,151 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isSchoolMember(schoolId) {
+      return isAuthenticated() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId == schoolId;
+    }
+    
+    function hasRole(role) {
+      return isAuthenticated() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == role;
+    }
+    
+    function isAdmin() {
+      return hasRole('admin') || hasRole('superadmin');
+    }
+    
+    function isTeacher() {
+      return hasRole('teacher');
+    }
+    
+    function isStudent() {
+      return hasRole('student');
+    }
+    
+    function isSameSchoolDoc(schoolId) {
+      return isSchoolMember(schoolId);
+    }
+    
+    // Spreadsheet Templates Collection
+    match /spreadsheetTemplates/{templateId} {
+      // Admin can read, create, update all templates in their school
+      allow read: if isAuthenticated() && isSameSchoolDoc(resource.data.schoolId);
+      
+      allow create: if isAuthenticated() && 
+                       isAdmin() && 
+                       request.resource.data.schoolId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId &&
+                       request.resource.data.createdBy == request.auth.uid;
+      
+      allow update: if isAuthenticated() && 
+                       isAdmin() && 
+                       isSameSchoolDoc(resource.data.schoolId) &&
+                       request.resource.data.schoolId == resource.data.schoolId;
+      
+      allow delete: if isAuthenticated() && 
+                       isAdmin() && 
+                       isSameSchoolDoc(resource.data.schoolId);
+    }
+    
+    // Template Assignments Collection
+    match /templateAssignments/{assignmentId} {
+      // Admins can manage all assignments in their school
+      // Teachers can read their own assignments and update status
+      allow read: if isAuthenticated() && 
+                     (isSameSchoolDoc(resource.data.schoolId) && isAdmin()) ||
+                     (resource.data.instructorId == request.auth.uid && isTeacher());
+      
+      allow create: if isAuthenticated() && 
+                       isAdmin() && 
+                       request.resource.data.schoolId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId &&
+                       request.resource.data.assignedBy == request.auth.uid;
+      
+      // Teachers can only update status field of their assignments
+      allow update: if isAuthenticated() && (
+                       (isAdmin() && isSameSchoolDoc(resource.data.schoolId)) ||
+                       (isTeacher() && 
+                        resource.data.instructorId == request.auth.uid &&
+                        request.resource.data.keys().hasOnly(['status', 'updatedAt']) &&
+                        request.resource.data.status in ['in-progress', 'completed'])
+                     );
+      
+      allow delete: if isAuthenticated() && 
+                       isAdmin() && 
+                       isSameSchoolDoc(resource.data.schoolId);
+    }
+    
+    // Grade Submissions Collection
+    match /gradeSubmissions/{submissionId} {
+      // Admins can read all submissions in their school
+      // Teachers can read and create their own submissions
+      allow read: if isAuthenticated() && (
+                     (isAdmin() && isSameSchoolDoc(resource.data.schoolId)) ||
+                     (isTeacher() && resource.data.instructorId == request.auth.uid)
+                   );
+      
+      // Teachers can create submissions for their assigned classes
+      allow create: if isAuthenticated() && 
+                       isTeacher() && 
+                       request.resource.data.schoolId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId &&
+                       request.resource.data.instructorId == request.auth.uid &&
+                       request.resource.data.status == 'submitted';
+      
+      // Teachers can update their own submissions (only if not yet confirmed)
+      // Admins can update status (confirm/reject)
+      allow update: if isAuthenticated() && (
+                       (isTeacher() && 
+                        resource.data.instructorId == request.auth.uid &&
+                        resource.data.status == 'submitted' &&
+                        request.resource.data.schoolId == resource.data.schoolId) ||
+                       (isAdmin() && 
+                        isSameSchoolDoc(resource.data.schoolId) &&
+                        request.resource.data.schoolId == resource.data.schoolId &&
+                        request.resource.data.status in ['confirmed', 'rejected', 'published'])
+                     );
+      
+      // Only admins can delete submissions
+      allow delete: if isAuthenticated() && 
+                       isAdmin() && 
+                       isSameSchoolDoc(resource.data.schoolId);
+    }
+    
+    // Published Grade Sheets Collection
+    match /publishedGradeSheets/{sheetId} {
+      // Admins can manage all published sheets in their school
+      // Students can read their own grade sheets
+      // Teachers can read sheets for their students
+      allow read: if isAuthenticated() && (
+                     (isAdmin() && isSameSchoolDoc(resource.data.schoolId)) ||
+                     (isStudent() && resource.data.studentId == request.auth.uid) ||
+                     (isTeacher() && isSameSchoolDoc(resource.data.schoolId))
+                   );
+      
+      // Only admins can publish grade sheets
+      allow create: if isAuthenticated() && 
+                       isAdmin() && 
+                       request.resource.data.schoolId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId;
+      
+      // Only admins can update published sheets
+      allow update: if isAuthenticated() && 
+                       isAdmin() && 
+                       isSameSchoolDoc(resource.data.schoolId) &&
+                       request.resource.data.schoolId == resource.data.schoolId;
+      
+      // Only admins can delete published sheets
+      allow delete: if isAuthenticated() && 
+                       isAdmin() && 
+                       isSameSchoolDoc(resource.data.schoolId);
+    }
+    
+    // Public Grade Sheet Verification (by verification code)
+    match /publishedGradeSheets/{sheetId} {
+      // Allow public read with valid verification code
+      allow get: if request.resource.data.verificationCode != null &&
+                    resource.data.verificationCode == request.resource.data.verificationCode;
+    }
+  }
+}

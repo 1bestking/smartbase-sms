@@ -1,0 +1,50 @@
+{
+  "rules": {
+    "spreadsheetTemplates": {
+      ".indexOn": ["schoolId", "isActive", "visibility", "createdAt"],
+      ".read": "auth != null",
+      "$templateId": {
+        ".read": "auth != null && (
+          data.child('schoolId').val() === root.child('users').child(auth.uid).child('schoolId').val()
+        )",
+        ".write": "auth != null && (
+          root.child('users').child(auth.uid).child('role').val() === 'admin' ||
+          root.child('users').child(auth.uid).child('role').val() === 'super_admin'
+        )"
+      }
+    },
+    "gradeSheetTemplates": {
+      ".indexOn": ["schoolId", "isActive", "visibility", "createdAt"],
+      ".read": "auth != null",
+      "$templateId": {
+        ".read": "auth != null && (
+          data.child('schoolId').val() === root.child('users').child(auth.uid).child('schoolId').val()
+        )",
+        ".write": "auth != null && (
+          root.child('users').child(auth.uid).child('role').val() === 'admin' ||
+          root.child('users').child(auth.uid).child('role').val() === 'super_admin'
+        )"
+      }
+    },
+    "teacherTemplateAssignments": {
+      ".indexOn": ["schoolId", "teacherId", "status", "createdAt"],
+      ".read": "auth != null",
+      "$assignmentId": {
+        ".read": "auth != null && (
+          data.child('schoolId').val() === root.child('users').child(auth.uid).child('schoolId').val() &&
+          (data.child('teacherId').val() === auth.uid || 
+           root.child('users').child(auth.uid).child('role').val() === 'admin')
+        )",
+        ".write": "auth != null && (
+          data.child('teacherId').val() === auth.uid ||
+          root.child('users').child(auth.uid).child('role').val() === 'admin'
+        )"
+      }
+    },
+    "templateEditHistory": {
+      ".indexOn": ["assignmentId", "teacherId", "timestamp"],
+      ".read": "auth != null",
+      ".write": "auth != null && root.child('users').child(auth.uid).exists()"
+    }
+  }
+}

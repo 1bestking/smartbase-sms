@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fix Teacher Template Subject Names</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 1200px;
+            margin: 50px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            border-bottom: 3px solid #4CAF50;
+            padding-bottom: 10px;
+        }
+        .status {
+            padding: 15px;
+            margin: 20px 0;
+            border-radius: 5px;
+            font-weight: bold;
+        }
+        .status.info { background: #E3F2FD; color: #1976D2; }
+        .status.success { background: #E8F5E9; color: #388E3C; }
+        .status.error { background: #FFEBEE; color: #C62828; }
+        .status.warning { background: #FFF3E0; color: #F57C00; }
+        
+        .template-card {
+            border: 2px solid #ddd;
+            padding: 20px;
+            margin: 15px 0;
+            border-radius: 8px;
+            background: #fafafa;
+        }
+        .template-card.needs-fix {
+            border-color: #ff9800;
+            background: #fff3e0;
+        }
+        .template-card.fixed {
+            border-color: #4caf50;
+            background: #e8f5e9;
+        }
+        
+        label {
+            display: block;
+            margin: 10px 0 5px 0;
+            font-weight: bold;
+            color: #555;
+        }
+        input, select {
+            width: 100%;
+            padding: 10px;
+            font-size: 16px;
+            border: 2px solid #ddd;
+            border-radius: 5px;
+            box-sizing: border-box;
+        }
+        input:focus, select:focus {
+            outline: none;
+            border-color: #4CAF50;
+        }
+        
+        button {
+            background: #4CAF50;
+            color: white;
+            padding: 12px 30px;
+            border: none;
+            border-radius: 5px;
+            font-size: 16px;
+            cursor: pointer;
+            margin: 10px 5px;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        button.secondary {
+            background: #2196F3;
+        }
+        button.secondary:hover {
+            background: #0b7dda;
+        }
+        
+        .template-info {
+            background: #f9f9f9;
+            padding: 10px;
+            border-left: 4px solid #2196F3;
+            margin: 10px 0;
+        }
+        
+        .hidden { display: none; }
+        
+        pre {
+            background: #263238;
+            color: #aed581;
+            padding: 15px;
+            border-radius: 5px;
+            overflow-x: auto;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔧 Fix Teacher Template Subject Names</h1>
+        
+        <div id="status" class="status info">
+            📋 Ready to load templates from Firestore
+        </div>
+        
+        <div id="instructions" class="status warning">
+            <strong>⚠️ Important:</strong> Make sure you're logged into Firebase in this browser!
+            <br><br>
+            This tool will:
+            <ol>
+                <li>Load all teacher templates from Firestore</li>
+                <li>Show templates with "Unknown Subject" or no subject</li>
+                <li>Let you assign proper subject names</li>
+                <li>Update Firestore directly</li>
+            </ol>
+        </div>
+        
+        <div style="margin: 20px 0;">
+            <button onclick="loadTemplates()" id="loadBtn">📂 Load Templates from Firestore</button>
+            <button onclick="showManualInstructions()" class="secondary">📖 Show Manual Instructions</button>
+        </div>
+        
+        <div id="manualInstructions" class="hidden status info">
+            <h3>Manual Update Instructions:</h3>
+            <p>If the automatic tool doesn't work, follow these steps:</p>
+            <ol>
+                <li>Go to <a href="https://console.firebase.google.com/" target="_blank">Firebase Console</a></li>
+                <li>Select project: <strong>smartbase-68d40</strong></li>
+                <li>Navigate to: <strong>Firestore Database</strong></li>
+                <li>Open collection: <strong>templateAssignments</strong></li>
+                <li>For each document with "Unknown Subject":
+                    <ul>
+                        <li>Click the document ID</li>
+                        <li>Click "+ Add field"</li>
+                        <li>Field name: <code>subjectName</code></li>
+                        <li>Type: <strong>string</strong></li>
+                        <li>Value: <code>Mathematics</code> (or appropriate subject)</li>
+                        <li>Click "Update"</li>
+                    </ul>
+                </li>
+            </ol>
+            <p><strong>Template IDs from your logs:</strong></p>
+            <ul>
+                <li><code>epdCqozuexiolWcqQfJo</code></li>
+                <li><code>BUm31V6MxdHECi0hLfFW</code></li>
+                <li>(Check for any others)</li>
+            </ul>
+        </div>
+        
+        <div id="templatesContainer"></div>
+        
+        <div id="updateSection" class="hidden">
+            <button onclick="updateFirestore()" id="updateBtn" style="background: #f44336;">
+                💾 Update All Templates in Firestore
+            </button>
+        </div>
+    </div>
+    
+    <script type="module">
+        // Import Firebase modules
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
+        import { getFirestore, collection, getDocs, doc, updateDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
+        
+        // Your Firebase config - update with your actual config
+        const firebaseConfig = {
+            apiKey: "AIzaSyBJU-p3CnLrJHWbLt4kXfZFZvYqZPEWLp4",
+            authDomain: "smartbase-68d40.firebaseapp.com",
+            projectId: "smartbase-68d40",
+            storageBucket: "smartbase-68d40.appspot.com",
+            messagingSenderId: "244617536977",
+            appId: "1:244617536977:web:YOUR_APP_ID"
+        };
+        
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        
+        let templatesData = [];
+        
+        window.loadTemplates = async function() {
+            const statusDiv = document.getElementById('status');
+            const loadBtn = document.getElementById('loadBtn');
+            const container = document.getElementById('templatesContainer');
+            
+            loadBtn.disabled = true;
+            statusDiv.className = 'status info';
+            statusDiv.textContent = '⏳ Loading templates from Firestore...';
+            container.innerHTML = '';
+            
+            try {
+                const snapshot = await getDocs(collection(db, 'templateAssignments'));
+                
+                if (snapshot.empty) {
+                    statusDiv.className = 'status error';
+                    statusDiv.textContent = '❌ No template assignments found in Firestore';
+                    return;
+                }
+                
+                templatesData = [];
+                let needsFixCount = 0;
+                
+                snapshot.forEach((docSnap) => {
+                    const data = docSnap.data();
+                    const subjectName = data.subjectName || data.subject || '';
+                    const needsFix = !subjectName || subjectName === 'Unknown Subject' || subjectName.trim() === '';
+                    
+                    if (needsFix) needsFixCount++;
+                    
+                    templatesData.push({
+                        id: docSnap.id,
+                        data: data,
+                        currentSubject: subjectName || 'NOT SET',
+                        needsFix: needsFix,
+                        newSubject: ''
+                    });
+                });
+                
+                if (needsFixCount === 0) {
+                    statusDiv.className = 'status success';
+                    statusDiv.textContent = '✅ All templates already have subject names assigned!';
+                    displayTemplates(false);
+                } else {
+                    statusDiv.className = 'status warning';
+                    statusDiv.textContent = `⚠️ Found ${needsFixCount} template(s) that need subject names`;
+                    displayTemplates(true);
+                    document.getElementById('updateSection').classList.remove('hidden');
+                }
+                
+            } catch (error) {
+                statusDiv.className = 'status error';
+                statusDiv.innerHTML = `❌ Error loading templates: ${error.message}<br><br>Make sure you're logged into Firebase and have proper permissions.`;
+            } finally {
+                loadBtn.disabled = false;
+            }
+        };
+        
+        function displayTemplates(showUpdateForm) {
+            const container = document.getElementById('templatesContainer');
+            container.innerHTML = '<h2>📋 Template Assignments</h2>';
+            
+            templatesData.forEach((template, index) => {
+                const card = document.createElement('div');
+                card.className = `template-card ${template.needsFix ? 'needs-fix' : 'fixed'}`;
+                
+                card.innerHTML = `
+                    <h3>${template.needsFix ? '⚠️' : '✅'} Template ${index + 1}</h3>
+                    <div class="template-info">
+                        <strong>ID:</strong> ${template.id}<br>
+                        <strong>Current Subject:</strong> ${template.currentSubject}<br>
+                        <strong>Class:</strong> ${template.data.className || template.data.classId || 'N/A'}<br>
+                        <strong>Teacher:</strong> ${template.data.teacherName || template.data.teacherId || 'N/A'}
+                    </div>
+                    ${template.needsFix && showUpdateForm ? `
+                        <label for="subject_${index}">New Subject Name:</label>
+                        <select id="subject_${index}" onchange="updateSubject(${index}, this.value)">
+                            <option value="">-- Select Subject --</option>
+                            <option value="Mathematics">Mathematics</option>
+                            <option value="English">English</option>
+                            <option value="Science">Science</option>
+                            <option value="Social Studies">Social Studies</option>
+                            <option value="History">History</option>
+                            <option value="Geography">Geography</option>
+                            <option value="Physics">Physics</option>
+                            <option value="Chemistry">Chemistry</option>
+                            <option value="Biology">Biology</option>
+                            <option value="Computer Science">Computer Science</option>
+                            <option value="Art">Art</option>
+                            <option value="Music">Music</option>
+                            <option value="Physical Education">Physical Education</option>
+                            <option value="Custom">-- Custom (type below) --</option>
+                        </select>
+                        <input type="text" id="custom_${index}" placeholder="Or type custom subject name" 
+                               onchange="updateSubject(${index}, this.value)" style="margin-top: 10px; display: none;">
+                    ` : ''}
+                `;
+                
+                container.appendChild(card);
+            });
+        }
+        
+        window.updateSubject = function(index, value) {
+            const select = document.getElementById(`subject_${index}`);
+            const customInput = document.getElementById(`custom_${index}`);
+            
+            if (value === 'Custom') {
+                customInput.style.display = 'block';
+                templatesData[index].newSubject = '';
+            } else {
+                customInput.style.display = 'none';
+                templatesData[index].newSubject = value;
+            }
+        };
+        
+        window.updateFirestore = async function() {
+            const statusDiv = document.getElementById('status');
+            const updateBtn = document.getElementById('updateBtn');
+            
+            const templatesToUpdate = templatesData.filter(t => t.needsFix && t.newSubject);
+            
+            if (templatesToUpdate.length === 0) {
+                alert('⚠️ Please select subject names for the templates you want to update.');
+                return;
+            }
+            
+            const confirm = window.confirm(
+                `Ready to update ${templatesToUpdate.length} template(s) in Firestore.\n\n` +
+                `This will add/update the "subjectName" field.\n\n` +
+                `Continue?`
+            );
+            
+            if (!confirm) return;
+            
+            updateBtn.disabled = true;
+            statusDiv.className = 'status info';
+            statusDiv.textContent = `⏳ Updating ${templatesToUpdate.length} template(s)...`;
+            
+            try {
+                let successCount = 0;
+                let errorCount = 0;
+                
+                for (const template of templatesToUpdate) {
+                    try {
+                        const docRef = doc(db, 'templateAssignments', template.id);
+                        await updateDoc(docRef, {
+                            subjectName: template.newSubject,
+                            subject: template.newSubject,
+                            updatedAt: serverTimestamp()
+                        });
+                        successCount++;
+                    } catch (error) {
+                        console.error(`Failed to update ${template.id}:`, error);
+                        errorCount++;
+                    }
+                }
+                
+                if (errorCount === 0) {
+                    statusDiv.className = 'status success';
+                    statusDiv.innerHTML = `
+                        ✅ SUCCESS!<br><br>
+                        Updated ${successCount} template(s) with subject names.<br><br>
+                        <strong>Next steps:</strong><br>
+                        1. Refresh your application<br>
+                        2. Try publishing grades again<br>
+                        3. Check console logs for proper subject names
+                    `;
+                    document.getElementById('updateSection').classList.add('hidden');
+                    setTimeout(() => loadTemplates(), 2000);
+                } else {
+                    statusDiv.className = 'status warning';
+                    statusDiv.textContent = `⚠️ Updated ${successCount} template(s), but ${errorCount} failed. Check console for details.`;
+                }
+                
+            } catch (error) {
+                statusDiv.className = 'status error';
+                statusDiv.textContent = `❌ Error: ${error.message}`;
+            } finally {
+                updateBtn.disabled = false;
+            }
+        };
+        
+        window.showManualInstructions = function() {
+            const div = document.getElementById('manualInstructions');
+            div.classList.toggle('hidden');
+        };
+    </script>
+</body>
+</html>

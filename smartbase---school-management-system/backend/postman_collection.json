@@ -1,0 +1,315 @@
+{
+  "info": {
+    "name": "SmartBase Admin Settings API",
+    "description": "Complete API collection for School-Level Management Admin Settings",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000/api/admin-settings",
+      "type": "string"
+    },
+    {
+      "key": "schoolId",
+      "value": "school-123",
+      "type": "string"
+    },
+    {
+      "key": "authToken",
+      "value": "your-firebase-token-here",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Base Operations",
+      "item": [
+        {
+          "name": "Get All Settings",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/{{schoolId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{schoolId}}"]
+            }
+          }
+        },
+        {
+          "name": "Initialize Default Settings",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"admin-001\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{schoolId}}/init",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{schoolId}}", "init"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. User Account Controls",
+      "item": [
+        {
+          "name": "Update Student Management",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"admin-001\",\n  \"batchEnrollment\": {\n    \"enabled\": true,\n    \"csvTemplate\": \"/templates/student-batch-enrollment.csv\",\n    \"maxBatchSize\": 100,\n    \"autoClassAssignment\": false\n  },\n  \"promotionSystem\": {\n    \"enabled\": true,\n    \"promotionPeriod\": {\n      \"startDate\": \"2024-06-01\",\n      \"endDate\": \"2024-06-30\"\n    },\n    \"autoPromotionRules\": false,\n    \"requireApproval\": true\n  },\n  \"duplicateDetection\": {\n    \"enabled\": true,\n    \"checkFields\": [\"name\", \"dob\", \"email\"],\n    \"similarityThreshold\": 0.85\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{schoolId}}/user-controls/student-management",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{schoolId}}", "user-controls", "student-management"]
+            }
+          }
+        },
+        {
+          "name": "Update Teacher Management",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"admin-001\",\n  \"subjectAssignment\": {\n    \"restrictByQualification\": false,\n    \"allowMultipleSubjects\": true,\n    \"maxSubjectsPerTeacher\": 5\n  },\n  \"classAssignment\": {\n    \"maxClassesPerTeacher\": 6,\n    \"maxStudentsPerTeacher\": 150,\n    \"allowMultipleGrades\": true\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{schoolId}}/user-controls/teacher-management",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{schoolId}}", "user-controls", "teacher-management"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Academic Administration",
+      "item": [
+        {
+          "name": "Update Grade Management",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"admin-001\",\n  \"gradingPeriods\": [\n    {\n      \"id\": \"term1\",\n      \"name\": \"First Term\",\n      \"startDate\": \"2024-09-01\",\n      \"endDate\": \"2024-12-15\",\n      \"lockDate\": \"2024-12-20\",\n      \"allowLateSubmission\": false\n    }\n  ],\n  \"gradeChangePolicy\": {\n    \"requireJustification\": true,\n    \"requireApproval\": true,\n    \"allowedDaysAfterPublication\": 7\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{schoolId}}/academic/grade-management",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{schoolId}}", "academic", "grade-management"]
+            }
+          }
+        },
+        {
+          "name": "Update Attendance Policy",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"admin-001\",\n  \"truancyThresholds\": {\n    \"consecutiveAbsences\": 3,\n    \"absencePercentage\": 20,\n    \"alertRecipients\": [\"admin\", \"teacher\", \"parent\"]\n  },\n  \"lateArrival\": {\n    \"gracePeriodMinutes\": 10,\n    \"markAsLate\": true,\n    \"countAsAbsent\": false\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{schoolId}}/academic/attendance-policy",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{schoolId}}", "academic", "attendance-policy"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Financial Controls",
+      "item": [
+        {
+          "name": "Update Fee Structure",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"admin-001\",\n  \"gradeTiers\": [\n    {\n      \"gradeLevel\": \"Grade 1\",\n      \"tuitionFee\": 5000,\n      \"admissionFee\": 1000,\n      \"otherFees\": [\n        {\n          \"name\": \"Transport\",\n          \"amount\": 500,\n          \"mandatory\": false\n        }\n      ]\n    }\n  ],\n  \"siblingDiscount\": {\n    \"enabled\": true,\n    \"discountPercentage\": 10,\n    \"applicableFrom\": \"second\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{schoolId}}/financial/fee-structure",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{schoolId}}", "financial", "fee-structure"]
+            }
+          }
+        },
+        {
+          "name": "Calculate Fee",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gradeLevel\": \"Grade 1\",\n  \"siblingCount\": 2,\n  \"scholarshipId\": \"merit-2024\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{schoolId}}/calculate/fee",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{schoolId}}", "calculate", "fee"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Branding",
+      "item": [
+        {
+          "name": "Update Visual Branding",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"admin-001\",\n  \"visualCustomization\": {\n    \"primaryColor\": \"#1976d2\",\n    \"secondaryColor\": \"#dc004e\",\n    \"logoUrl\": \"https://example.com/logo.png\",\n    \"faviconUrl\": \"https://example.com/favicon.ico\",\n    \"loginBackgroundUrl\": \"https://example.com/bg.jpg\"\n  },\n  \"schoolInfo\": {\n    \"name\": \"Example High School\",\n    \"motto\": \"Excellence in Education\",\n    \"address\": \"123 School St\",\n    \"phone\": \"+1234567890\",\n    \"email\": \"info@example.edu\",\n    \"website\": \"https://example.edu\",\n    \"established\": 1990\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{schoolId}}/branding/visual",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{schoolId}}", "branding", "visual"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Helper Endpoints",
+      "item": [
+        {
+          "name": "Check Enrollment Allowed",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/{{schoolId}}/check/enrollment-allowed",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{schoolId}}", "check", "enrollment-allowed"]
+            }
+          }
+        },
+        {
+          "name": "Check Truancy",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"studentId\": \"student-123\",\n  \"absenceData\": {\n    \"consecutiveAbsences\": 3,\n    \"totalAbsences\": 10,\n    \"totalDays\": 50\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{schoolId}}/check/truancy",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{schoolId}}", "check", "truancy"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
